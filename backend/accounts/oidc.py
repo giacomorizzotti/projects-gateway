@@ -68,3 +68,43 @@ def provider():
         endpoints[name] = value
     cache.set(cache_key, endpoints, DISCOVERY_CACHE_SECONDS)
     return endpoints
+
+
+def authorization_server_metadata_url(issuer_url):
+    # RFC 8414 §3.1: the well-known path goes between the host and the issuer's own path.
+    scheme, _, rest = issuer_url.rstrip('/').partition('://')
+    host, _, path = rest.partition('/')
+    return f'{scheme}://{host}/.well-known/oauth-authorization-server' + (f'/{path}' if path else '')
+
+
+def introspection_endpoint():
+    """The provider's token introspection endpoint (RFC 7662), for the Claude connector.
+
+    MCP_INTROSPECTION_ENDPOINT when set; otherwise the discovery document's, or else the OAuth
+    authorization server metadata's (RFC 8414): OpenID Connect Discovery doesn't define it, so
+    some providers (django-oauth-toolkit) list it only there. Cached an hour, like provider().
+    """
+    if settings.MCP_INTROSPECTION_ENDPOINT:
+        return settings.MCP_INTROSPECTION_ENDPOINT
+    if not settings.OIDC_ISSUER:
+        raise DiscoveryError('OIDC_ISSUER is not set.')
+    cache_key = 'oidc-introspection:' + hashlib.sha256(settings.OIDC_ISSUER.encode()).hexdigest()
+    endpoint = cache.get(cache_key)
+    if endpoint:
+        return endpoint
+    urls = [discovery_url(settings.OIDC_ISSUER), authorization_server_metadata_url(settings.OIDC_ISSUER)]
+    for url in urls:
+        try:
+            resp = requests.get(url, headers={'Accept': 'application/json'}, timeout=5)
+            resp.raise_for_status()
+            doc = resp.json()
+        except (requests.RequestException, ValueError):
+            continue
+        if not isinstance(doc, dict) or str(doc.get('issuer') or '').rstrip('/') != issuer():
+            continue
+        endpoint = doc.get('introspection_endpoint')
+        if isinstance(endpoint, str) and endpoint:
+            cache.set(cache_key, endpoint, DISCOVERY_CACHE_SECONDS)
+            return endpoint
+    raise DiscoveryError(f'No introspection_endpoint at {" or ".join(urls)}: '
+                         'set MCP_INTROSPECTION_ENDPOINT.')

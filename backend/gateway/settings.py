@@ -63,6 +63,7 @@ INSTALLED_APPS = [
     'monitoring',
     'backups',
     'domains',
+    'connector',
 ]
 # The Django admin uses its own password login, separate from the auth server:
 # available in development only, never exposed in production.
@@ -153,6 +154,14 @@ REST_FRAMEWORK = {
 OIDC_ISSUER = os.environ.get('OIDC_ISSUER', '')
 OIDC_CLIENT_ID = os.environ.get('OIDC_CLIENT_ID', '')
 OIDC_USERNAME_CLAIM = os.environ.get('OIDC_USERNAME_CLAIM', '') or 'preferred_username'
+
+# The Claude connector (connector/, `manage.py mcp_serve`): a remote MCP server at SITE_URL/mcp.
+# The provider issues its tokens; the connector checks each one at the provider's introspection
+# endpoint (RFC 7662) as a confidential client of its own. The endpoint comes from the discovery
+# documents unless MCP_INTROSPECTION_ENDPOINT names it.
+MCP_INTROSPECTION_CLIENT_ID = os.environ.get('MCP_INTROSPECTION_CLIENT_ID', '')
+MCP_INTROSPECTION_CLIENT_SECRET = os.environ.get('MCP_INTROSPECTION_CLIENT_SECRET', '')
+MCP_INTROSPECTION_ENDPOINT = os.environ.get('MCP_INTROSPECTION_ENDPOINT', '')
 
 # Read-only fine-grained token for the GitHub sync (repos under GITHUB_OWNER only).
 GITHUB_OWNER = os.environ.get('GITHUB_OWNER', '')

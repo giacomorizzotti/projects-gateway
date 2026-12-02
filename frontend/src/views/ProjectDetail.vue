@@ -9,6 +9,7 @@ import Button from '@/mini/components/Button.vue'
 import LoadingBox from '@/mini/components/LoadingBox.vue'
 import MarkdownText from '@/mini/components/MarkdownText.vue'
 import EditButton from '@/components/EditButton.vue'
+import ChangeList from '@/components/ChangeList.vue'
 import ProjectForm from '@/components/forms/ProjectForm.vue'
 import EnvironmentForm from '@/components/forms/EnvironmentForm.vue'
 import DependencyForm from '@/components/forms/DependencyForm.vue'
@@ -39,10 +40,23 @@ async function fetchProject(slug = props.slug) {
   }
 }
 
+// Its latest writes through the Claude connector (the whole log is on the Status page).
+const RECENT_CHANGES = 5
+const changes = ref([])
+async function fetchChanges(slug = props.slug) {
+  try {
+    changes.value = await api(`changes/?project=${encodeURIComponent(slug)}&limit=${RECENT_CHANGES}`)
+  } catch {
+    changes.value = []          // only a side panel: the page works without it
+  }
+}
+
 watch(() => props.slug, (slug) => {
   project.value = null
   error.value = ''
+  changes.value = []
   fetchProject(slug)
+  fetchChanges(slug)
 }, { immediate: true })
 
 // "Used by", grouped by how they include this project (all the CDN @main ones together…).
@@ -252,6 +266,15 @@ function onChildSaved() {
             <p v-else>
               <span v-for="t in project.technology_names" :key="t" class="technology-box S me-05">{{ t }}</span>
             </p>
+          </Box>
+
+          <Box :size="100" v-if="changes.length" class="wrap-anywhere">
+            <h3 class="flex flex-wrap align-items-center">
+              Latest changes
+              <RouterLink :to="{ name: 'status', query: { history: 'changes' } }" class="S ms-1 light-grey-text underline">All changes</RouterLink>
+            </h3>
+            <p class="XS grey-text">Made through the Claude connector.</p>
+            <ChangeList :changes="changes" :show-project="false"/>
           </Box>
 
         </Boxes>

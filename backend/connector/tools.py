@@ -1,0 +1,504 @@
+"""The connector's tools: three reads and four writes over the catalog.
+
+Plain synchronous functions on the ORM (server.py runs them in Django's thread). Every argument
+names things by slug or name (names.py), and nothing a tool returns carries a database id:
+Claude copies what it reads into its writes, and the user approves each write by reading its
+arguments, so they must say "Rental shop", not "project 12".
+
+Writes go through the same DRF serializers as the web forms, so they're validated the same way,
+and each one is recorded as a CatalogChange with every changed field's value before and after.
+Nothing is ever deleted here: technologies, services and repositories are added or removed one
+by one (never replaced wholesale), so a session that knows only part of a project can't wipe
+the rest.
+"""
+import contextvars
+from collections import defaultdict
+from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
+
+from django.db import transaction
+from django.db.models import Prefetch
+from django.utils import timezone
+from mcp.server.mcpserver.exceptions import ToolError
+from pydantic import Field
+
+from catalog.models import (CatalogChange, Client, Dependency, Environment, Platform, PlatformKind, Project,
+                            ProjectGroup, Service, Technology, TechnologyCategory)
+from catalog.serializers import DependencySerializer, EnvironmentSerializer, ProjectSerializer
+from domains.models import Domain
+from monitoring import attention
+from monitoring.models import UrlCheck
+from . import names
+
+RECENT_CHANGES = 5
+
+# The user the current call acts for (server.py sets it around each call).
+current_user = contextvars.ContextVar('connector_user', default=None)
+
+ProjectStatus = Literal[tuple(Project.Status.values)]
+EnvironmentKind = Literal[tuple(Environment.Kind.values)]
+DependencyKind = Literal[tuple(Dependency.Kind.values)]
+DependencyVia = Literal[tuple(Dependency.Via.values) + ('',)]
+
+ProjectName = Annotated[str, Field(description='The project’s slug or name (get_catalog lists them).')]
+Names = list[str] | None
+
+
+# Reads
+
+def get_catalog() -> dict[str, Any]:
+    """The catalog's vocabulary and every project on one line: the groups, platforms, clients,
+    technologies (by category) and services that writes can name, the allowed values of the
+    fixed fields, then each project with its group, status, client and environments. Read it
+    first to know the exact names."""
+    groups = list(ProjectGroup.objects.all())
+    group_names = {g.slug: g.name for g in groups}
+    kinds = dict(PlatformKind.objects.values_list('slug', 'name'))
+    categories = dict(TechnologyCategory.objects.values_list('slug', 'name'))
+    technologies = defaultdict(list)
+    for t in Technology.objects.all():
+        technologies[categories.get(t.category, t.category) or 'No category'].append(t.name)
+    projects = Project.objects.select_related('client').prefetch_related(
+        Prefetch('environments', queryset=Environment.objects.select_related('platform')))
+    return {
+        'groups': [{'name': g.name, 'slug': g.slug, **({'hidden': True} if g.hidden else {})} for g in groups],
+        'project_statuses': Project.Status.values,
+        'environment_kinds': Environment.Kind.values,
+        'dependency_kinds': Dependency.Kind.values,
+        'dependency_vias': dict(Dependency.Via.choices),
+        'platforms': [f'{p.name} ({p.slug}): {kinds.get(p.kind, p.kind)}' for p in Platform.objects.all()],
+        'clients': [c.name for c in Client.objects.all()],
+        'technologies': dict(sorted(technologies.items())),
+        'services': [f'{s.name} ({s.slug})' + (f': {s.kind}' if s.kind else '') for s in Service.objects.all()],
+        'projects': [_project_line(p, group_names) for p in projects],
+    }
+
+
+def _project_line(p, group_names):
+    head = f'{p.name} ({p.slug}) · {group_names.get(p.group, p.group)} · {p.status}'
+    if p.client:
+        head += f' · {p.client.name}'
+    envs = []
+    for e in p.environments.all():
+        where = ', '.join(e.urls) or e.path
+        envs.append(e.name + (f': {where}' if where else '') + (f' on {e.platform.name}' if e.platform else ''))
+    return head + (f' — {"; ".join(envs)}' if envs else '')
+
+
+def search(query: Annotated[str, Field(description=(
+        'A project’s name, a URL or domain, a repository’s name or remote, or a local path (a folder '
+        'inside a project finds it too). At least 2 characters.'))]) -> dict[str, Any]:
+    """Find the projects a name, URL, domain, repository or path belongs to, each with what
+    matched. Use it to tell which project the folder or site you're working on is."""
+    text = query.strip()
+    if len(text) < 2:
+        raise ToolError('Search needs at least 2 characters.')
+    folded = text.casefold()
+    host = _host(text)
+    is_path = text.startswith(('/', '~'))
+
+    def path_hit(path):
+        return bool(path) and (folded in path.casefold() or (is_path and _inside(text, path)))
+
+    found = []
+    projects = Project.objects.select_related('client').prefetch_related(
+        'environments', 'repositories', 'domains')
+    for p in projects:
+        matched = []
+        if folded in p.name.casefold() or folded in p.slug or folded in p.description.casefold():
+            matched.append('name')
+        if p.client and folded in p.client.name.casefold():
+            matched.append(f'client {p.client.name}')
+        for e in p.environments.all():
+            for url in e.urls:
+                url_host = _host(url)
+                if folded in url.casefold() or (host and url_host and (url_host == host or url_host.endswith('.' + host))):
+                    matched.append(f'{e.name} URL {url}')
+            if path_hit(e.path):
+                matched.append(f'{e.name} path {e.path}')
+        for r in p.repositories.all():
+            if folded in r.name.casefold() or (r.remote_url and folded in r.remote_url.casefold()):
+                matched.append(f'repository {r.name}')
+            elif path_hit(r.local_path):
+                matched.append(f'repository {r.name} at {r.local_path}')
+        for d in p.domains.all():
+            if host and (d.name == host or host.endswith('.' + d.name)):
+                matched.append(f'domain {d.name}')
+        if matched:
+            found.append({'name': p.name, 'slug': p.slug, 'group': p.group, 'status': p.status,
+                          'matched': list(dict.fromkeys(matched))})
+    return {'projects': found}
+
+
+def _host(text):
+    """The host name in a URL or a bare domain, else ''."""
+    text = text.strip()
+    if ' ' in text or text.startswith(('/', '~')):
+        return ''
+    if '://' not in text:
+        if '.' not in text.split('/', 1)[0]:
+            return ''
+        text = 'http://' + text
+    try:
+        return (urlsplit(text).hostname or '').rstrip('.')
+    except ValueError:
+        return ''
+
+
+def _inside(path, folder):
+    path, folder = path.rstrip('/'), folder.rstrip('/')
+    return bool(folder) and (path == folder or path.startswith(folder + '/'))
+
+
+def get_project(project: ProjectName) -> dict[str, Any]:
+    """Everything about one project: its environments (URLs, platform, path, runtime, deploy,
+    and each URL's live status), repositories, technologies, what it depends on and how it
+    includes it (via, version, reference), what depends on it, services, links, domains, what
+    needs attention and its latest changes."""
+    p = names.project(project)
+    p = (Project.objects.select_related('client')
+         .prefetch_related('technologies', 'repositories', 'services', 'links', 'domains',
+                           Prefetch('environments', queryset=Environment.objects.select_related('platform')),
+                           Prefetch('dependencies', queryset=Dependency.objects.select_related('depends_on', 'environment')),
+                           Prefetch('dependents', queryset=Dependency.objects.select_related('project', 'environment')))
+         .get(pk=p.pk))
+    live = defaultdict(list)
+    for c in UrlCheck.objects.filter(environment__project=p):
+        state = 'failing' if c.state == UrlCheck.State.UP and c.failing_since else c.state
+        live[c.environment_id].append(_compact({
+            'url': c.url, 'state': state, 'since': _when(c.failing_since or c.since),
+            'answer': c.status_code, 'error': c.error,
+            'certificate_expires': _when(c.tls_expires_at), 'certificate_error': c.tls_error,
+        }))
+    hosts = {_host(url) for e in p.environments.all() for url in e.urls} - {''}
+    linked = {d.pk for d in p.domains.all()}
+    domains = [d for d in Domain.objects.all() if d.pk in linked or any(d.covers(h) for h in hosts)]
+    group = ProjectGroup.objects.filter(slug=p.group).first()
+    return _compact({
+        'name': p.name,
+        'slug': p.slug,
+        'group': group.name if group else p.group,
+        'status': p.status,
+        'client': p.client.name if p.client else None,
+        'description': p.description,
+        'notes': p.notes,
+        'notes_format': 'markdown' if p.notes_markdown else 'plain',
+        'technologies': sorted(t.name for t in p.technologies.all()),
+        'environments': [_compact({
+            'name': e.name, 'kind': e.kind, 'urls': e.urls,
+            'platform': e.platform.name if e.platform else None,
+            'runtime': e.runtime, 'path': e.path, 'deploy': e.deploy,
+            'health_checks': 'on' if e.checks_enabled else 'off', 'notes': e.notes,
+            'live': live.get(e.pk),
+        }) for e in p.environments.all()],
+        'repositories': [_compact({
+            'name': r.name, 'hosting': r.hosting, 'remote': r.remote_url, 'local_path': r.local_path,
+            'github': r.github_url, 'private': r.private, 'archived': r.archived or None,
+        }) for r in p.repositories.all()],
+        'depends_on': [_compact({
+            'project': f'{d.depends_on.name} ({d.depends_on.slug})', 'kind': d.kind, 'via': d.via,
+            'version': d.version, 'reference': d.reference,
+            'environment': d.environment.name if d.environment else None, 'notes': d.notes,
+        }) for d in p.dependencies.all()],
+        'used_by': [_compact({
+            'project': f'{d.project.name} ({d.project.slug})', 'kind': d.kind, 'via': d.via,
+            'version': d.version, 'environment': d.environment.name if d.environment else None,
+        }) for d in p.dependents.all()],
+        'services': [_compact({'name': s.name, 'kind': s.kind, 'url': s.url, 'account': s.account})
+                     for s in p.services.all()],
+        'links': [{'label': link.label, 'url': link.url} for link in p.links.all()],
+        'domains': [_compact({'name': d.name, 'expires': d.expires_on.isoformat() if d.expires_on else None,
+                              'auto_renew': d.auto_renew}) for d in domains],
+        'needs_attention': [_compact({'severity': i['severity'], 'title': i['title'], 'detail': i['detail']})
+                            for i in attention.items() if (i['project'] or {}).get('slug') == p.slug],
+        'recent_changes': [change_line(c) for c in p.changes.all()[:RECENT_CHANGES]],
+    })
+
+
+def change_line(change):
+    who = change.username or 'someone'
+    what = change.target + (f' {change.label}' if change.label else '')
+    fields = ', '.join(f['field'] for f in change.fields)
+    return f'{_when(change.at)} {who} {change.action} {what}' + (f': {fields}' if fields else '')
+
+
+def _when(dt):
+    return timezone.localtime(dt).isoformat(timespec='minutes') if dt else None
+
+
+def _compact(data):
+    """Without the empty values: shorter for Claude to read, and nothing is lost."""
+    return {k: v for k, v in data.items() if v not in (None, '', [], {})}
+
+
+# Writes
+
+def _user():
+    user = current_user.get()
+    if user is None:
+        raise ToolError('No signed-in user for this call.')
+    return user
+
+
+def project_snapshot(p):
+    p = Project.objects.select_related('client').get(pk=p.pk)
+    return {
+        'name': p.name, 'group': p.group, 'status': p.status,
+        'client': p.client.name if p.client else '',
+        'description': p.description, 'notes': p.notes, 'notes_markdown': p.notes_markdown,
+        'technologies': sorted(t.name for t in p.technologies.all()),
+        'services': sorted(s.name for s in p.services.all()),
+        'repositories': sorted(r.name for r in p.repositories.all()),
+    }
+
+
+def environment_snapshot(e):
+    e = Environment.objects.select_related('platform').get(pk=e.pk)
+    return {
+        'name': e.name, 'kind': e.kind, 'urls': list(e.urls),
+        'platform': e.platform.name if e.platform else '',
+        'runtime': e.runtime, 'path': e.path, 'deploy': e.deploy,
+        'checks_enabled': e.checks_enabled, 'notes': e.notes,
+    }
+
+
+def dependency_snapshot(d):
+    d = Dependency.objects.get(pk=d.pk)
+    return {'kind': d.kind, 'via': d.via, 'version': d.version, 'reference': d.reference, 'notes': d.notes}
+
+
+def _diff(before, after):
+    if before is None:
+        return [{'field': k, 'before': None, 'after': v} for k, v in after.items() if v not in ('', [], None)]
+    return [{'field': k, 'before': before[k], 'after': v} for k, v in after.items() if before.get(k) != v]
+
+
+def _record(action, target, project, label, before, after):
+    fields = _diff(before, after)
+    if not fields:
+        return []
+    user = _user()
+    CatalogChange.objects.create(user=user, username=user.username, action=action, target=target,
+                                 project=project, project_name=project.name, label=label, fields=fields)
+    return fields
+
+
+def _save(serializer):
+    if not serializer.is_valid():
+        raise ToolError(f'Nothing was saved: {names.errors_text(serializer.errors)}')
+    return serializer.save()
+
+
+def _ids(values, resolve):
+    return [resolve(v).pk for v in values or ()]
+
+
+def _apply(current, add, remove, resolve, what, owner):
+    """`current` objects plus `add`, minus `remove` (all by name): the new list of ids."""
+    ids = [o.pk for o in current]
+    for value in remove or ():
+        obj = resolve(value)
+        if obj.pk not in ids:
+            have = ', '.join(o.name for o in current) or 'none'
+            raise ToolError(f'"{value}" isn’t one of {owner}’s {what} (they are: {have}). Nothing was saved.')
+        ids.remove(obj.pk)
+    for obj_id in _ids(add, resolve):
+        if obj_id not in ids:
+            ids.append(obj_id)
+    return ids
+
+
+def create_project(
+    name: str,
+    group: Annotated[str, Field(description='The group’s slug or name (get_catalog lists them).')],
+    status: ProjectStatus = 'active',
+    client: Annotated[str | None, Field(description='Its name; a new one is created.')] = None,
+    description: Annotated[str | None, Field(description='One plain line, shown on the dashboard card.')] = None,
+    notes: Annotated[str | None, Field(description='Longer notes.')] = None,
+    notes_markdown: Annotated[bool, Field(description='The notes are Markdown (else plain text).')] = True,
+    technologies: Annotated[Names, Field(description='Names; new ones are created.')] = None,
+    services: Annotated[Names, Field(description='Slugs or names of existing services.')] = None,
+    repositories: Annotated[Names, Field(description=(
+        'Names or slugs, or remote URLs or local paths: one not in the catalog yet is added.'))] = None,
+) -> dict[str, Any]:
+    """Add a project to the catalog. Add its environments afterwards with set_environment, and
+    what it depends on with set_dependency."""
+    with transaction.atomic():
+        existing = [p for p in Project.objects.all() if p.name.casefold() == name.strip().casefold()]
+        if existing:
+            raise ToolError(f'A project named "{name}" exists already ({existing[0].slug}): use update_project.')
+        payload = {
+            'name': name.strip(), 'group': names.group(group), 'status': status,
+            'description': description or '', 'notes': notes or '', 'notes_markdown': notes_markdown,
+            'client': names.client(client).pk if client else None,
+            'technologies': _ids(technologies, names.technology),
+            'service_ids': _ids(services, names.service),
+            'repository_ids': _ids(repositories, lambda v: names.repository(v, create=True)),
+        }
+        p = _save(ProjectSerializer(data=payload))
+        fields = _record(CatalogChange.Action.CREATED, CatalogChange.Target.PROJECT, p, '', None,
+                         project_snapshot(p))
+    return {'result': 'created', 'project': f'{p.name} ({p.slug})', 'fields': fields}
+
+
+def update_project(
+    project: ProjectName,
+    name: str | None = None,
+    group: Annotated[str | None, Field(description='The group’s slug or name.')] = None,
+    status: ProjectStatus | None = None,
+    client: Annotated[str | None, Field(description='Its name (a new one is created); "" for none.')] = None,
+    description: Annotated[str | None, Field(description='One plain line; replaces the current one.')] = None,
+    notes: Annotated[str | None, Field(description='Replaces all the notes: read them first with get_project.')] = None,
+    notes_markdown: bool | None = None,
+    add_technologies: Annotated[Names, Field(description='Names; new ones are created.')] = None,
+    remove_technologies: Names = None,
+    add_services: Annotated[Names, Field(description='Slugs or names of existing services.')] = None,
+    remove_services: Names = None,
+    add_repositories: Annotated[Names, Field(description=(
+        'Names or slugs, or remote URLs or local paths: one not in the catalog yet is added.'))] = None,
+    remove_repositories: Names = None,
+) -> dict[str, Any]:
+    """Change a project's own fields, and add or remove its technologies, services and
+    repositories one by one. Only what's passed changes; "" empties a text field."""
+    p = names.project(project)
+    with transaction.atomic():
+        before = project_snapshot(p)
+        payload = {}
+        if name is not None:
+            payload['name'] = name.strip()
+        if group is not None:
+            payload['group'] = names.group(group)
+        if status is not None:
+            payload['status'] = status
+        if client is not None:
+            payload['client'] = names.client(client).pk if client.strip() else None
+        for field, value in (('description', description), ('notes', notes), ('notes_markdown', notes_markdown)):
+            if value is not None:
+                payload[field] = value
+        if add_technologies or remove_technologies:
+            payload['technologies'] = _apply(p.technologies.all(), add_technologies, remove_technologies,
+                                             names.technology, 'technologies', p.name)
+        if add_services or remove_services:
+            payload['service_ids'] = _apply(p.services.all(), add_services, remove_services,
+                                            names.service, 'services', p.name)
+        if add_repositories or remove_repositories:
+            payload['repository_ids'] = _apply(
+                p.repositories.all(), add_repositories, remove_repositories,
+                lambda v: names.repository(v, create=v in (add_repositories or ())), 'repositories', p.name)
+        if not payload:
+            raise ToolError('Nothing to update: pass at least one field.')
+        p = _save(ProjectSerializer(p, data=payload, partial=True))
+        fields = _record(CatalogChange.Action.UPDATED, CatalogChange.Target.PROJECT, p, '', before,
+                         project_snapshot(p))
+    return {'result': 'updated' if fields else 'unchanged', 'project': f'{p.name} ({p.slug})', 'changed': fields}
+
+
+def _kind_from_name(name):
+    folded = name.strip().casefold()
+    for value, label in Environment.Kind.choices:
+        if folded in (value, label.casefold()):
+            return value
+    return None
+
+
+def set_environment(
+    project: ProjectName,
+    environment: Annotated[str, Field(description=(
+        'The environment’s name (PROD, TEST, DEV, Local…): updated if the project has one by that '
+        'name, created otherwise.'))],
+    rename: Annotated[str | None, Field(description='A new name for it.')] = None,
+    kind: EnvironmentKind | None = None,
+    add_urls: Annotated[Names, Field(description='Its public http(s) URLs to add (each is health-checked).')] = None,
+    remove_urls: Names = None,
+    platform: Annotated[str | None, Field(description='The platform’s slug or name; "" for none.')] = None,
+    runtime: Annotated[str | None, Field(description='e.g. "Docker Compose", "gunicorn + systemd".')] = None,
+    path: Annotated[str | None, Field(description='Where it lives on the platform.')] = None,
+    deploy: Annotated[str | None, Field(description='How it’s deployed (a command, a script, a push…).')] = None,
+    checks_enabled: Annotated[bool | None, Field(description='Health checks: off for hosts the gateway can’t reach.')] = None,
+    notes: Annotated[str | None, Field(description='Replaces its notes.')] = None,
+) -> dict[str, Any]:
+    """Create or update one environment of a project: where a copy of it runs. Only what's
+    passed changes; "" empties a text field."""
+    p = names.project(project)
+    env = names.environment(p, environment, required=False)
+    with transaction.atomic():
+        before = environment_snapshot(env) if env else None
+        payload = {}
+        if env is None:
+            kind = kind or _kind_from_name(environment)
+            if not kind:
+                raise ToolError(f'"{environment}" is a new environment: pass its kind '
+                                f'({", ".join(Environment.Kind.values)}).')
+            payload.update(project=p.pk, name=environment.strip())
+        if kind is not None:
+            payload['kind'] = kind
+        if rename is not None:
+            other = names.environment(p, rename, required=False)
+            if other is not None and other != env:
+                raise ToolError(f'{p.name} has an environment named "{rename}" already.')
+            payload['name'] = rename.strip()
+        if add_urls or remove_urls:
+            urls = list(env.urls) if env else []
+            norm = lambda u: u.strip().rstrip('/').casefold()
+            for url in remove_urls or ():
+                kept = [u for u in urls if norm(u) != norm(url)]
+                if len(kept) == len(urls):
+                    raise ToolError(f'"{url}" isn’t one of its URLs ({", ".join(urls) or "none"}). Nothing was saved.')
+                urls = kept
+            for url in add_urls or ():
+                if all(norm(u) != norm(url) for u in urls):
+                    urls.append(url.strip())
+            payload['urls'] = urls
+        if platform is not None:
+            payload['platform'] = names.platform(platform).pk if platform.strip() else None
+        for field, value in (('runtime', runtime), ('path', path), ('deploy', deploy),
+                             ('checks_enabled', checks_enabled), ('notes', notes)):
+            if value is not None:
+                payload[field] = value
+        if env is not None and not payload:
+            raise ToolError('Nothing to update: pass at least one field.')
+        env = _save(EnvironmentSerializer(env, data=payload, partial=env is not None))
+        action = CatalogChange.Action.UPDATED if before else CatalogChange.Action.CREATED
+        fields = _record(action, CatalogChange.Target.ENVIRONMENT, p, env.name, before, environment_snapshot(env))
+    result = action if fields else 'unchanged'
+    return {'result': result, 'project': f'{p.name} ({p.slug})', 'environment': env.name, 'changed': fields}
+
+
+def set_dependency(
+    project: Annotated[str, Field(description='The project that depends on the other (slug or name).')],
+    depends_on: Annotated[str, Field(description='The project it depends on (slug or name).')],
+    environment: Annotated[str | None, Field(description=(
+        'Only for this environment of `project`, when it includes the other differently from the '
+        'rest (e.g. DEV by symlink, PROD by git). Leave out for the whole project.'))] = None,
+    kind: DependencyKind | None = None,
+    via: Annotated[DependencyVia | None, Field(description=(
+        'How it’s included, which decides how a change reaches it (get_catalog lists the meanings); "" for unknown.'))] = None,
+    version: Annotated[str | None, Field(description='@main, v1.6, a commit… "" for none.')] = None,
+    reference: Annotated[str | None, Field(description='The URL, path or remote it’s included from.')] = None,
+    notes: str | None = None,
+) -> dict[str, Any]:
+    """Create or update how one project depends on another: an app on its API or the auth
+    server, a site on a UI library (by CDN, symlink, git clone…). Only what's passed changes."""
+    p = names.project(project)
+    target = names.project(depends_on)
+    env = names.environment(p, environment) if environment else None
+    existing = Dependency.objects.filter(project=p, depends_on=target, environment=env).first()
+    label = f'→ {target.name}' + (f', {env.name}' if env else '')
+    with transaction.atomic():
+        before = dependency_snapshot(existing) if existing else None
+        payload = {}
+        if existing is None:
+            payload.update(project=p.pk, depends_on=target.pk, environment=env.pk if env else None,
+                           kind=kind or Dependency.Kind.OTHER)
+        elif kind is not None:
+            payload['kind'] = kind
+        for field, value in (('via', via), ('version', version), ('reference', reference), ('notes', notes)):
+            if value is not None:
+                payload[field] = value
+        if existing is not None and not payload:
+            raise ToolError('Nothing to update: pass at least one field.')
+        dep = _save(DependencySerializer(existing, data=payload, partial=existing is not None))
+        action = CatalogChange.Action.UPDATED if before else CatalogChange.Action.CREATED
+        fields = _record(action, CatalogChange.Target.DEPENDENCY, p, label, before, dependency_snapshot(dep))
+    result = action if fields else 'unchanged'
+    return {'result': result, 'dependency': f'{p.name} {label}', 'changed': fields}

@@ -7,8 +7,8 @@ from rest_framework.response import Response
 
 from . import github
 from . import serializers as s
-from .models import (Client, Dependency, Environment, Link, Platform, PlatformKind, Project, ProjectGroup,
-                     Repository, RepositoryHosting, Service, Technology, TechnologyCategory)
+from .models import (CatalogChange, Client, Dependency, Environment, Link, Platform, PlatformKind, Project,
+                     ProjectGroup, Repository, RepositoryHosting, Service, Technology, TechnologyCategory)
 
 
 class ProjectFilter(django_filters.FilterSet):
@@ -198,6 +198,23 @@ def choices(request):
         'dependency_kinds': opts(Dependency.Kind),
         'dependency_vias': opts(Dependency.Via),
     })
+
+
+CHANGES_DEFAULT, CHANGES_MAX = 100, 500
+
+
+@api_view(['GET'])
+def changes(request):
+    """The change log (writes through the Claude connector), newest first: `?project=<slug>` for
+    one project's, `?limit=` how many (100 by default)."""
+    try:
+        limit = min(max(int(request.query_params.get('limit', CHANGES_DEFAULT)), 1), CHANGES_MAX)
+    except ValueError:
+        limit = CHANGES_DEFAULT
+    qs = CatalogChange.objects.select_related('project')
+    if request.query_params.get('project'):
+        qs = qs.filter(project__slug=request.query_params['project'])
+    return Response(s.CatalogChangeSerializer(qs[:limit], many=True).data)
 
 
 @api_view(['GET'])

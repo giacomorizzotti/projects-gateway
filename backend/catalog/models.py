@@ -2,6 +2,7 @@
 
 Secrets are never stored here, only pointers to where they live.
 """
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 
@@ -324,6 +325,42 @@ class Link(models.Model):
 
     def __str__(self):
         return self.label
+
+
+class CatalogChange(models.Model):
+    """One write to the catalog made outside the web forms (the Claude connector), kept for good:
+    when, who, what, and each changed field's value before and after, so a wrong change can be
+    put back by hand with the forms. A few a week."""
+
+    class Action(models.TextChoices):
+        CREATED = 'created', 'Created'
+        UPDATED = 'updated', 'Updated'
+
+    class Target(models.TextChoices):
+        PROJECT = 'project', 'Project'
+        ENVIRONMENT = 'environment', 'Environment'
+        DEPENDENCY = 'dependency', 'Dependency'
+
+    at = models.DateTimeField(auto_now_add=True)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                             related_name='+')
+    username = models.CharField(max_length=150, blank=True)      # kept if the user goes
+    source = models.CharField(max_length=30, default='connector')
+    action = models.CharField(max_length=10, choices=Action.choices)
+    target = models.CharField(max_length=20, choices=Target.choices)
+    project = models.ForeignKey(Project, null=True, blank=True, on_delete=models.SET_NULL,
+                                related_name='changes')
+    project_name = models.CharField(max_length=120)               # kept if the project goes
+    # The environment's name, or the dependency ("→ demo-ui, PROD"); blank for the project itself.
+    label = models.CharField(max_length=255, blank=True)
+    # [{"field": "urls", "before": [...], "after": [...]}]; "before" is null on a create.
+    fields = models.JSONField(default=list)
+
+    class Meta:
+        ordering = ['-at', '-id']
+
+    def __str__(self):
+        return f'{self.project_name} {self.target} {self.action}'
 
 
 class GitHubProfile(models.Model):

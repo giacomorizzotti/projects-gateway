@@ -9,8 +9,8 @@ from django.core.validators import URLValidator
 from django.db.models import Max
 from rest_framework import serializers
 
-from .models import (Client, Dependency, Environment, Link, Platform, PlatformKind, Project, ProjectGroup,
-                     Repository, RepositoryHosting, Service, Technology, TechnologyCategory)
+from .models import (CatalogChange, Client, Dependency, Environment, Link, Platform, PlatformKind, Project,
+                     ProjectGroup, Repository, RepositoryHosting, Service, Technology, TechnologyCategory)
 from .utils import unique_slug
 
 
@@ -391,6 +391,21 @@ class ServiceSerializer(AutoSlugMixin, serializers.ModelSerializer):
     class Meta:
         model = Service
         fields = ['id', 'slug', 'name', 'kind', 'url', 'account', 'notes', 'projects', 'project_details']
+
+
+class CatalogChangeSerializer(serializers.ModelSerializer):
+    project = serializers.SerializerMethodField()
+    action_label = serializers.CharField(source='get_action_display', read_only=True)
+    target_label = serializers.CharField(source='get_target_display', read_only=True)
+
+    class Meta:
+        model = CatalogChange
+        fields = ['id', 'at', 'username', 'source', 'action', 'action_label', 'target', 'target_label',
+                  'project', 'project_name', 'label', 'fields']
+
+    def get_project(self, obj):
+        # None once the project is deleted: project_name still says which it was.
+        return {'slug': obj.project.slug, 'name': obj.project.name} if obj.project else None
 
 
 def _string_list(value):

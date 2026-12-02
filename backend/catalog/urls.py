@@ -21,6 +21,7 @@ router.register('links', views.LinkViewSet)
 
 urlpatterns = [
     path('choices/', views.choices),
+    path('changes/', views.changes),
     path('github/', views.github_status),
     path('github/sync/', views.github_sync),
 ] + router.urls

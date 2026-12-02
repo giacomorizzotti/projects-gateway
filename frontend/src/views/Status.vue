@@ -2,6 +2,7 @@
 // Live status: what needs attention, every checked URL, the last 30 days of outages.
 // Re-read every minute while the page is open.
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { Repository } from '@iconoir/vue'
 import Container from '@/mini/components/Container.vue'
 import Boxes from '@/mini/components/Boxes.vue'
@@ -12,17 +13,45 @@ import LoadingBox from '@/mini/components/LoadingBox.vue'
 import Tabs from '@/mini/components/Tabs.vue'
 import { usePersistedRef } from '@/mini/composables/usePersistedRef'
 import StatusDot from '@/components/StatusDot.vue'
+import ChangeList from '@/components/ChangeList.vue'
+import { api } from '@/api'
 import { useStatusStore } from '@/stores/status'
 import { formatDate, formatDateTime, hostOf, ipFamilies } from '@/utils/format'
 import { KIND_LABEL, SEVERITY_BOX, SEVERITY_FLAG, checkWarnings, daysLeft, duration, shortPath, timeAgo } from '@/utils/status'
 
 const status = useStatusStore()
+const route = useRoute()
+
+// The change log (catalog/views.py changes): writes made through the Claude connector.
+const changes = ref([])
+const changesError = ref('')
+async function loadChanges() {
+  try {
+    changes.value = await api('changes/')
+    changesError.value = ''
+  } catch (e) {
+    changesError.value = e.message
+  }
+}
+
 let timer = null
 onMounted(() => {
   status.load({ force: true })
-  timer = setInterval(() => status.load({ force: true }), 60_000)
+  loadChanges()
+  timer = setInterval(() => {
+    status.load({ force: true })
+    loadChanges()
+  }, 60_000)
 })
 onUnmounted(() => clearInterval(timer))
+
+// Outages or catalog changes; ?history=changes opens the second (the project page links there).
+const historyTab = usePersistedRef('gateway.status.historyTab', 'outages')
+if (route.query.history === 'changes') historyTab.value = 'changes'
+const HISTORY_TABS = computed(() => [
+  { value: 'outages', label: `Outages (${status.data?.events?.filter(e => e.state === 'down').length ?? 0})` },
+  { value: 'changes', label: `Catalog changes (${changes.value.length})` },
+])
 
 const monitor = computed(() => status.data?.monitor)
 const checks = computed(() => status.data?.checks || [])
@@ -326,8 +355,18 @@ function nameState(n) {
         </Box>
 
         <Box :size="100" class="wrap-anywhere">
-          <h3>Last {{ monitor.history_days }} days</h3>
-          <p v-if="!events.length" class="grey-text">No site went down.</p>
+          <h3>History</h3>
+          <Tabs v-model="historyTab" :tabs="HISTORY_TABS" label="History">
+          <template v-if="historyTab === 'changes'">
+            <p class="XS grey-text">
+              Changes made through the Claude connector, newest first, with each field’s value before and after:
+              to undo one, put the old value back with the project’s forms.
+            </p>
+            <p v-if="changesError" class="danger-box S">{{ changesError }}</p>
+            <p v-else-if="!changes.length" class="grey-text">No change yet.</p>
+            <ChangeList v-else :changes="changes"/>
+          </template>
+          <p v-else-if="!events.length" class="grey-text">No site went down in the last {{ monitor.history_days }} days.</p>
           <table v-else class="data-table S">
             <tbody>
               <tr v-for="e in events" :key="e.id">
@@ -343,6 +382,7 @@ function nameState(n) {
               </tr>
             </tbody>
           </table>
+          </Tabs>
         </Box>
       </template>
     </Boxes>

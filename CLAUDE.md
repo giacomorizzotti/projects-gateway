@@ -14,6 +14,7 @@ backend/    Django 5.2 LTS + DRF, SQLite (data/gateway.sqlite3)
   monitoring/ live status: health checks, the host scan, "needs attention" (/api/status/), notifications
   backups/    the backup planner: targets, jobs, runs, agents; the agents' own API (/api/agent/…)
   domains/    the domains owned or renewed: registry lookups (RDAP, WHOIS for .it), expiry in "needs attention"
+  connector/  the Claude connector: a remote MCP server over the catalog (mcp_serve; tools.py, names.py, auth.py)
 frontend/   Vue 3 + Vite + mini (src/mini is a relative symlink to ../mini/website/src/mini: mini is checked out next to this repo)
 seed/       demo.yaml: invented data for development and the tests
 deploy/     scan_local.py and backup_agent.py (run on the host from a crontab, not in Docker), an nginx example
@@ -41,6 +42,7 @@ DJANGO_DEBUG=True DATA_DIR=<scratch dir> ../venv/bin/python manage.py test   # a
 ../venv/bin/python manage.py check_health              # the worker's run, now (checks, host scan), then what needs attention; --notify sends too
 ../venv/bin/python manage.py notify_test               # a test message on every channel set up in .env (and your Telegram chat ID)
 ../venv/bin/python manage.py agent_token <platform>    # a new agent token, printed once: pipe it into the agent's token file
+../venv/bin/python manage.py mcp_serve --dev-user <name> --port 8011   # the Claude connector on the dev DB, no auth, 127.0.0.1 only (POST to /mcp: a GET opens an endless event stream)
 python3 ../deploy/scan_local.py --out ../data/dev/scan.json   # the host scan, for the dev database
 
 # Frontend (its sign-in settings come from Django at startup, /api/auth/config/: run both)
@@ -80,6 +82,15 @@ docker compose exec -T app python manage.py shell -c "…"   # change the produc
 - **Dependencies** carry how they're included (`via`, `version`, `reference`, optional `environment`): keep them true when a project changes how it loads a library (CDN version, symlink, git clone). The dashboard's dependency tree and the "live / manual / pinned" badges come from them.
 - **Project notes** are Markdown, edited with mini's `MarkdownEditor` (toolbar, Preview) and shown with `MarkdownText`, which sanitizes through mini's `useMarkdown` (marked + DOMPurify: no raw HTML, no images, links only http(s)). Its Plain switch is `Project.notes_markdown`. The one-line description stays plain: it's the dashboard card's text.
 - **Forms** are modals in `frontend/src/components/forms/` built on `FormModal` + `Field` + `useForm` (DRF 400s go under their field). After a write, `catalog.refresh()` re-reads the whole (small) catalog.
+- **Claude connector** (`connector/`, the compose service `mcp` under the `connector` profile, `manage.py mcp_serve`): a remote MCP server at `SITE_URL/mcp`, streamable HTTP, stateless, JSON answers (MCP Python SDK 2.x on uvicorn).
+  - **Auth**: the OIDC provider is the authorization server, and the SDK serves the protected resource metadata that names it. `auth.IntrospectionVerifier` checks each token twice, both answers cached 60 s by the token's hash:
+    1. at the provider's introspection endpoint (`oidc.introspection_endpoint()`: `MCP_INTROSPECTION_ENDPOINT`, else the discovery document, else the RFC 8414 metadata, where django-oauth-toolkit lists it), as its own confidential client. The token must be active, its `aud` must contain `SITE_URL/mcp`, and its scope must include `openid`;
+    2. at userinfo, through the web login's own `userinfo()` + `user_for()`, so the same `Identity` binding and `add_user` rule apply.
+  - **Tools** (`tools.py`): plain sync functions on the ORM. `server.py` wraps each in `sync_to_async(thread_sensitive=True)`, so the database is touched from one thread, and sets `tools.current_user` around the call. Tests call them through `mcp.client.Client(server)` inside `async_to_sync`, which brings those calls back to the test's thread and transaction; the HTTP tests are `TransactionTestCase` (the app runs in another thread).
+  - **Names in, names out, never ids**: every argument takes a slug or a name (`names.py`). A name shared by two rows is refused, listing their slugs; an unknown one is refused with the closest names. New technologies, clients, and repositories given by remote or path are created on the spot; platforms, groups and services must exist.
+  - **Writes**: through the forms' DRF serializers, inside one transaction, so a refusal anywhere writes nothing. Technologies, services, repositories and URLs are only added or removed one at a time. No deletes. Each write that changes something makes a `catalog.CatalogChange` (who, project, target, label, `[{field, before, after}]`). It's shown on the Status page's History, "Catalog changes" tab (`GET /api/changes/`), and the latest 5 on the project page.
+  - **Unknown arguments are refused** (`RejectUnknownArguments`) rather than dropped by the SDK. Every tool has a title and read-only/destructive hints.
+  - **`--dev-user` is a command-line option, not a setting**: `.env` is shared with the containers, and a setting left in it would turn production's auth off. It refuses without `DJANGO_DEBUG=True` and binds to 127.0.0.1.
 - **Admin**: the Django admin exists only with `DJANGO_DEBUG=True`; production has no password login at all.
 - **Installable (PWA)**: `frontend/public/manifest.webmanifest` + icons drawn from `favicon.svg`'s design (192, 512, maskable 512, Apple 180), served at the root by WhiteNoise (`WHITENOISE_MIMETYPES` gives the manifest its type). No service worker on purpose: nothing useful offline behind a login. Change the icon in `favicon.svg` and the PNGs together.
 - **mini**: import mini_vue components file by file (`@/mini/components/X.vue`), not from the barrels: the barrels pull in packages this app doesn't install (vue-i18n among others). Anything generic belongs in mini_vue itself; follow its CLAUDE.md (additive changes only, invisible consumers exist).

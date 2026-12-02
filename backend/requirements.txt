@@ -6,3 +6,6 @@ gunicorn==27.0.0
 whitenoise==6.12.0
 PyYAML==6.0.3
 python-dotenv==1.2.4
+# The Claude connector (connector/, manage.py mcp_serve): the MCP SDK and its ASGI server.
+mcp==2.3.0
+uvicorn==0.55.0

@@ -40,6 +40,19 @@ A planner in the gateway, and an agent on each server.
 - **"Back up now"** runs a job at the agent's next check-in.
 - **Limits:** the agent's own config file, on its server, sets which folders it may read and write. Nothing the gateway sends can widen them.
 
+### Claude connector
+
+An optional remote MCP server at `/mcp`. Add it once to Claude as a custom connector, and every Claude session on that account can read the catalog and keep it up to date (Claude Code included):
+
+- **Reads:** the catalog's vocabulary with every project on one line (`get_catalog`), which project a name, URL, domain, repository or folder belongs to (`search`), and everything about one project, with its live status and what needs attention (`get_project`).
+- **Writes:** `create_project`, `update_project`, `set_environment` and `set_dependency`.
+  - They go through the same validation as the web forms.
+  - They name things by slug or name, never by id, so the approval Claude asks for reads "Rental shop", not "project 12".
+  - Technologies, services and repositories are added or removed one at a time, never replaced as a whole.
+  - Nothing is ever deleted.
+- **A change log:** every write is kept with each field's value before and after. It's on the Status page ("Catalog changes"), and the latest few are on the project's page.
+- **Sign-in:** through your OpenID Connect provider, as for the web app; only users added with `add_user` get in. Each token is checked at the provider's introspection endpoint and must have been issued for this connector.
+
 ### Also
 
 - **Settings**: project groups (order, hidden from the dashboard), technology categories, clients, technologies, platform kinds (and whether a kind's servers renew their own certificates) and repository hostings. Each can be renamed, and deleted once nothing uses it.
@@ -64,13 +77,14 @@ browser ── HTTPS ── reverse proxy (host) ── 127.0.0.1:8040 ── ap
 host cron ── deploy/scan_local.py ──> data/scan.json ───────── worker: checks and confirmations, domains,
                                                                         GitHub sync, scan import, notifications
 host cron ── deploy/backup_agent.py <── HTTPS /api/agent/ ──>  app
+Claude ── HTTPS /mcp ── reverse proxy ── 127.0.0.1:8041 ────── mcp (optional): the Claude connector, on the same database
 ```
 
 The app and the worker run from the same image. The worker loops on a 5-second tick, and "Check now" in the app is picked up within seconds.
 
 ## Stack
 
-- **Backend**: Python 3.12, Django 5.2, Django REST framework, django-filter, requests, WhiteNoise, gunicorn. The database is SQLite.
+- **Backend**: Python 3.12, Django 5.2, Django REST framework, django-filter, requests, WhiteNoise, gunicorn. The database is SQLite. The Claude connector uses the MCP Python SDK on uvicorn.
 - **Frontend**: Vue 3, Vite, Pinia, Vue Router, [mini](https://github.com/giacomorizzotti/mini) (CSS) and [mini_vue](https://github.com/giacomorizzotti/mini_vue) (components), Iconoir icons, d3-hierarchy for the trees, marked and DOMPurify for the notes.
 - **Deployment**: Docker Compose.
 
@@ -145,6 +159,19 @@ Optional parts:
   4. Add the agent to cron every 15 minutes. `--dry-run` shows its plan without running anything.
 - **GitHub**: `GITHUB_OWNER`, plus a fine-grained token with read-only metadata access.
 - **Notifications**: a Telegram bot, SMTP, or both. `manage.py notify_test` sends a test message on every channel set up (and prints your Telegram chat ID).
+- **Claude connector**:
+  1. **On the provider:**
+     - Register a confidential client that may introspect tokens, and put its id and secret in `MCP_INTROSPECTION_CLIENT_ID` and `MCP_INTROSPECTION_CLIENT_SECRET`.
+     - The provider must bind the tokens Claude asks for to `SITE_URL/mcp` (RFC 8707 resource indicators, the token's `aud`).
+     - Claude's own client has to be allowed to sign in: by dynamic client registration, by client ID metadata documents, or registered by hand, depending on the provider.
+     - The introspection endpoint is read from the provider's discovery documents. Set `MCP_INTROSPECTION_ENDPOINT` if they don't list it.
+  2. **Start it:** add `COMPOSE_PROFILES=connector` to `.env` and run `docker compose up -d --build`. The `mcp` service listens on `127.0.0.1:8041` (`GATEWAY_MCP_PORT`).
+  3. **Proxy:** in the reverse proxy, route `/mcp` and `/.well-known/oauth-protected-resource` to that port (see the nginx example).
+  4. **Check:** `curl -i -X POST https://<host>/mcp` should answer 401, with a `resource_metadata` link.
+  5. **Add it to Claude:** in claude.ai, add a custom connector with the URL `https://<host>/mcp`, then sign in.
+  6. **To try it locally:**
+     - Run `manage.py mcp_serve --dev-user <username> --port 8011`. It has no auth, listens on 127.0.0.1, and needs `DJANGO_DEBUG=True`.
+     - Then add it to Claude Code with `claude mcp add --transport http gateway-dev http://127.0.0.1:8011/mcp`.
 
 ## Configuration
 
@@ -162,6 +189,8 @@ Everything comes from `.env` at the repository root. `.env.example` explains eac
 | `OIDC_USERNAME_CLAIM` | The claim holding the username given to `add_user`. The default is `preferred_username`. |
 | `GATEWAY_HOST`, `GATEWAY_UID`, `GATEWAY_GID`, `GATEWAY_PORT` | Docker Compose: the public host name, the user the containers run as, the port on 127.0.0.1 (default 8040). |
 | `MINI_DIR` | Docker Compose: where mini is checked out. The default is `../mini`. |
+| `COMPOSE_PROFILES` | `connector` starts the Claude connector's container. |
+| `MCP_INTROSPECTION_CLIENT_ID`, `MCP_INTROSPECTION_CLIENT_SECRET`, `MCP_INTROSPECTION_ENDPOINT`, `GATEWAY_MCP_PORT` | The Claude connector: its confidential client on the provider, the introspection endpoint if the discovery documents don't list it, and its port on 127.0.0.1 (default 8041). |
 | `GITHUB_OWNER`, `GITHUB_TOKEN`, `GITHUB_SYNC_HOURS` | The GitHub sync. It's off without a token; the default interval is 6 hours. |
 | `HEALTH_CHECK_MINUTES` | How often the URLs are checked. The default is 15. |
 | `SCAN_PLATFORM` | The platform the host scan describes. |
@@ -187,6 +216,7 @@ Run them from `backend/` with `../venv/bin/python manage.py …`, or in the cont
 | `sync_github` | Runs the GitHub sync now. |
 | `agent_token <platform>` | Creates a backup agent's token. |
 | `worker` | The background loop the worker container runs. |
+| `mcp_serve [--dev-user …] [--port …]` | The Claude connector, which the `mcp` container runs. With `--dev-user`, for development only, it runs without auth as that user, on 127.0.0.1. |
 
 ## Layout
 
@@ -198,6 +228,7 @@ backend/
   monitoring/   health checks, the host scan's reader, "needs attention", notifications
   domains/      domains and registry lookups
   backups/      the backup planner and the agents' API
+  connector/    the Claude connector: a remote MCP server over the catalog (mcp_serve)
 frontend/       the Vue app: views, forms, stores
 deploy/         scan_local.py and backup_agent.py (run on the host), an nginx example
 seed/           demo.yaml, invented data for development and the tests

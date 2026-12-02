@@ -63,3 +63,18 @@ services:
     depends_on:
       app:
         condition: service_healthy
+
+  # The Claude connector (connector/, manage.py mcp_serve): a remote MCP server at
+  # SITE_URL/mcp. Off unless .env has COMPOSE_PROFILES=connector, with the MCP_INTROSPECTION_*
+  # values (.env.example). The reverse proxy sends /mcp and /.well-known/oauth-protected-resource
+  # to 127.0.0.1:GATEWAY_MCP_PORT (deploy/nginx.example.conf).
+  mcp:
+    <<: *gateway
+    profiles: [connector]
+    pull_policy: never
+    command: ["python", "manage.py", "mcp_serve", "--port", "8000"]
+    ports:
+      - "127.0.0.1:${GATEWAY_MCP_PORT:-8041}:8000"
+    depends_on:
+      app:
+        condition: service_healthy

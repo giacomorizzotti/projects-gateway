@@ -1,0 +1,412 @@
+"""The Claude connector: the token check, names, each tool on the demo catalog, the HTTP app."""
+import json
+import time
+from unittest import mock
+
+import requests
+from asgiref.sync import async_to_sync
+from django.contrib.auth.models import User
+from django.core.cache import cache
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import TestCase, TransactionTestCase, override_settings
+from django.utils import timezone
+from mcp.client import Client
+from mcp.server.auth.provider import AccessToken
+from mcp.server.mcpserver.exceptions import ToolError
+from rest_framework.test import APIClient
+from starlette.testclient import TestClient
+
+from accounts import oidc
+from accounts.models import Identity
+from catalog.models import CatalogChange, Dependency, Environment, Project, Repository, Technology
+from monitoring.models import UrlCheck
+from . import names
+from .auth import IntrospectionVerifier
+from .server import create_server, http_app
+
+ISSUER = 'https://auth.example/o'
+SITE = 'https://gateway.example'
+RESOURCE = f'{SITE}/mcp'
+CONNECTOR_SETTINGS = dict(
+    SITE_URL=SITE, OIDC_ISSUER=ISSUER, MCP_INTROSPECTION_CLIENT_ID='mcp', MCP_INTROSPECTION_CLIENT_SECRET='s3cret',
+    MCP_INTROSPECTION_ENDPOINT='', OIDC_USERNAME_CLAIM='preferred_username',
+)
+
+
+class FakeResponse:
+    def __init__(self, status=200, data=None):
+        self.status_code, self._data = status, data
+
+    def json(self):
+        if isinstance(self._data, Exception):
+            raise self._data
+        return self._data
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(str(self.status_code))
+
+
+DISCOVERY = {'issuer': ISSUER, 'authorization_endpoint': f'{ISSUER}/authorize/',
+             'token_endpoint': f'{ISSUER}/token/', 'userinfo_endpoint': f'{ISSUER}/userinfo/'}
+AS_METADATA = {'issuer': ISSUER, 'introspection_endpoint': f'{ISSUER}/introspect/'}
+
+
+def provider(introspection, userinfo=None, discovery=DISCOVERY):
+    """Fake GET/POST for the provider: discovery (no introspection_endpoint, as
+    django-oauth-toolkit), RFC 8414 metadata, userinfo, and the introspection answer."""
+    userinfo = userinfo or {'sub': 'sub-ann', 'preferred_username': 'ann'}
+
+    def get(url, headers=None, timeout=None):
+        if url.endswith('/.well-known/openid-configuration'):
+            return FakeResponse(200, discovery)
+        if url == 'https://auth.example/.well-known/oauth-authorization-server/o':
+            return FakeResponse(200, AS_METADATA)
+        if url == f'{ISSUER}/userinfo/':
+            return FakeResponse(200, userinfo)
+        return FakeResponse(404)
+
+    post = mock.Mock(side_effect=introspection if callable(introspection)
+                     else lambda *a, **k: FakeResponse(200, introspection))
+    return mock.patch('requests.get', side_effect=get), mock.patch('requests.post', post), post
+
+
+GOOD = {'active': True, 'scope': 'openid profile email', 'aud': [RESOURCE], 'client_id': 'claude',
+        'username': 'ann', 'exp': int(time.time()) + 3600}
+
+
+@override_settings(**CONNECTOR_SETTINGS)
+class VerifierTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.ann = User.objects.create(username='ann')
+
+    def verify(self, introspection, token='tok', **kw):
+        get, post, calls = provider(introspection, **kw)
+        with get, post:
+            return IntrospectionVerifier().verify(token), calls
+
+    def test_a_good_token_is_the_bound_user(self):
+        access, calls = self.verify(GOOD)
+        self.assertEqual(access.claims, {'user_id': self.ann.pk})
+        self.assertEqual((access.subject, access.resource), ('sub-ann', RESOURCE))
+        # Authenticated as the connector's own client, at the endpoint found in the RFC 8414 metadata.
+        self.assertEqual(calls.call_args.args[0], f'{ISSUER}/introspect/')
+        self.assertEqual(calls.call_args.kwargs['auth'], ('mcp', 's3cret'))
+        # Bound at the first login, like the web app's.
+        self.assertTrue(Identity.objects.filter(user=self.ann, issuer=ISSUER, subject='sub-ann').exists())
+
+    def test_refused_tokens(self):
+        cases = {
+            'inactive': {'active': False},
+            'another app': {**GOOD, 'aud': ['https://other.example/mcp']},
+            'no audience': {**GOOD, 'aud': None},
+            'no openid': {**GOOD, 'scope': 'profile'},
+        }
+        for label, answer in cases.items():
+            with self.subTest(label):
+                cache.clear()
+                self.assertIsNone(self.verify(answer)[0])
+
+    def test_an_audience_given_as_a_string_counts(self):
+        self.assertIsNotNone(self.verify({**GOOD, 'aud': RESOURCE + '/'})[0])
+
+    def test_provider_down_or_confused_is_a_refusal(self):
+        def down(*a, **k):
+            raise requests.ConnectionError('nope')
+        self.assertIsNone(self.verify(down)[0])
+        cache.clear()
+        self.assertIsNone(self.verify(lambda *a, **k: FakeResponse(500, {}))[0])
+        cache.clear()
+        self.assertIsNone(self.verify(lambda *a, **k: FakeResponse(200, ValueError('not json')))[0])
+
+    def test_only_users_added_here_get_in(self):
+        access, _ = self.verify(GOOD, userinfo={'sub': 'sub-eve', 'preferred_username': 'eve'})
+        self.assertIsNone(access)
+
+    def test_answers_are_cached_a_minute_by_the_token(self):
+        get, post, calls = provider(GOOD)
+        with get, post:
+            verifier = IntrospectionVerifier()
+            first = verifier.verify('tok')
+            self.assertEqual(verifier.verify('tok'), first)
+            self.assertEqual(calls.call_count, 1)
+            verifier.verify('other')
+            self.assertEqual(calls.call_count, 2)
+
+    def test_the_introspection_endpoint_comes_from_the_discovery_document_when_listed(self):
+        cache.clear()
+        listed = {**DISCOVERY, 'introspection_endpoint': f'{ISSUER}/listed/'}
+        get, post, calls = provider(GOOD, discovery=listed)
+        with get, post:
+            self.assertEqual(oidc.introspection_endpoint(), f'{ISSUER}/listed/')
+
+    @override_settings(MCP_INTROSPECTION_ENDPOINT='https://auth.example/custom/')
+    def test_the_setting_wins(self):
+        self.assertEqual(oidc.introspection_endpoint(), 'https://auth.example/custom/')
+
+    def test_authorization_server_metadata_url(self):
+        self.assertEqual(oidc.authorization_server_metadata_url('https://a.example/o/'),
+                         'https://a.example/.well-known/oauth-authorization-server/o')
+        self.assertEqual(oidc.authorization_server_metadata_url('https://a.example'),
+                         'https://a.example/.well-known/oauth-authorization-server')
+
+
+class DemoCatalog(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command('import_inventory', verbosity=0)
+        cls.ann = User.objects.create(username='ann')
+
+    def setUp(self):
+        self.server = create_server(lambda: User.objects.get(username='ann'))
+
+    def call(self, name, arguments=None):
+        async def run():
+            async with Client(self.server) as client:
+                return await client.call_tool(name, arguments or {})
+        # async_to_sync: the tools' thread-sensitive calls come back to this thread, inside the
+        # test's transaction.
+        return async_to_sync(run)()
+
+    def ok(self, name, arguments=None):
+        result = self.call(name, arguments)
+        self.assertFalse(result.is_error, result.content[0].text if result.content else '')
+        return result.structured_content
+
+    def refused(self, name, arguments, *fragments):
+        result = self.call(name, arguments)
+        self.assertTrue(result.is_error)
+        for fragment in fragments:
+            self.assertIn(fragment, result.content[0].text)
+        return result.content[0].text
+
+
+class NameTests(DemoCatalog):
+    def test_a_slug_or_a_name_in_any_case(self):
+        self.assertEqual(names.project('rental-shop').slug, 'rental-shop')
+        self.assertEqual(names.project('RENTAL SHOP').slug, 'rental-shop')
+
+    def test_a_shared_name_is_refused_with_the_slugs(self):
+        Project.objects.create(name='Rental shop', slug='rental-shop-2', group='software')
+        with self.assertRaisesMessage(ToolError, 'More than one project is named "Rental shop"'):
+            names.project('Rental shop')
+        self.assertEqual(names.project('rental-shop-2').slug, 'rental-shop-2')
+
+    def test_an_unknown_name_suggests_close_ones(self):
+        with self.assertRaisesMessage(ToolError, 'Did you mean "Rental shop" (rental-shop)'):
+            names.project('rental')
+        with self.assertRaisesMessage(ToolError, 'Did you mean "Northwind Bakery website" (northwind-site)'):
+            names.project('Northwind site')
+        with self.assertRaisesMessage(ToolError, 'get_catalog lists them'):
+            names.platform('Mars')
+
+    def test_a_repository_by_remote_or_path(self):
+        self.assertEqual(names.repository('https://github.com/demo/rental-shop').slug, 'rental-shop')
+        self.assertEqual(names.repository('/home/projects/demo/old-blog/').slug, 'old-blog')
+        with self.assertRaisesMessage(ToolError, 'No repository in the catalog'):
+            names.repository('git@github.com:demo/new-thing.git')
+
+
+class ToolListTests(DemoCatalog):
+    def test_every_tool_says_whether_it_writes(self):
+        async def run():
+            async with Client(self.server) as client:
+                return (await client.list_tools()).tools
+        tools = async_to_sync(run)()
+        self.assertEqual(len(tools), 7)
+        for tool in tools:
+            self.assertTrue(tool.title)
+            self.assertTrue(tool.annotations.read_only_hint or tool.annotations.destructive_hint is not None, tool.name)
+
+    def test_unknown_arguments_are_refused_and_nothing_is_written(self):
+        self.refused('update_project', {'project': 'rental-shop', 'tech': ['Go']}, 'tech', 'add_technologies')
+        self.assertFalse(CatalogChange.objects.exists())
+
+
+class ReadTests(DemoCatalog):
+    def test_get_catalog_has_the_vocabulary_and_one_line_per_project(self):
+        data = self.ok('get_catalog')
+        self.assertIn({'name': 'Websites', 'slug': 'websites'}, data['groups'])
+        self.assertIn('Cloud VPS (cloud-vps): VPS', data['platforms'])
+        self.assertIn('Django', data['technologies']['Framework'])
+        line = next(p for p in data['projects'] if p.startswith('Rental shop'))
+        self.assertIn('PROD: https://shop.acme.example/ on Cloud VPS', line)
+        self.assertNotIn('"id"', json.dumps(data))
+
+    def test_search_by_url_domain_path_and_repository(self):
+        def found(query):
+            return [p['slug'] for p in self.ok('search', {'query': query})['projects']]
+        self.assertEqual(found('https://test.shop.acme.example/booking'), ['rental-shop'])
+        self.assertIn('rental-shop', found('acme.example'))
+        self.assertEqual(found('/home/projects/demo/old-blog/wp-content/themes'), ['old-blog'])
+        self.assertIn('rental-shop', found('git@github.com:demo/rental-shop.git'))
+        self.refused('search', {'query': 'x'}, 'at least 2')
+
+    def test_get_project_has_live_status_and_what_needs_attention(self):
+        env = Environment.objects.get(project__slug='rental-shop', name='PROD')
+        now = timezone.now()
+        UrlCheck.objects.create(environment=env, url=env.urls[0], state='down', since=now, checked_at=now,
+                                error='Connection refused')
+        data = self.ok('get_project', {'project': 'Rental shop'})
+        prod = next(e for e in data['environments'] if e['name'] == 'PROD')
+        self.assertEqual(prod['live'][0]['state'], 'down')
+        self.assertTrue(any('Rental shop' in i['title'] or 'shop.acme.example' in i['title']
+                            for i in data['needs_attention']))
+        self.assertIn({'project': 'Shop API (shop-api)', 'kind': 'backend', 'via': 'api'}, data['depends_on'])
+
+
+class WriteTests(DemoCatalog):
+    def test_create_project_creates_what_it_names(self):
+        data = self.ok('create_project', {
+            'name': 'Booking widget', 'group': 'Software', 'client': 'Globex', 'technologies': ['Python', 'Svelte'],
+            'repositories': ['git@github.com:demo/booking-widget.git'], 'services': ['example-cloud'],
+        })
+        self.assertEqual(data['result'], 'created')
+        p = Project.objects.get(name='Booking widget')
+        self.assertEqual(p.client.name, 'Globex')
+        self.assertEqual(Technology.objects.get(name='Svelte').category, 'other')
+        self.assertEqual(Repository.objects.get(name='booking-widget').hosting, 'github')
+        change = CatalogChange.objects.get()
+        self.assertEqual((change.action, change.target, change.username, change.project), ('created', 'project', 'ann', p))
+        self.assertIn({'field': 'technologies', 'before': None, 'after': ['Python', 'Svelte']}, change.fields)
+        self.refused('create_project', {'name': 'booking WIDGET', 'group': 'software'}, 'exists already')
+
+    def test_update_project_changes_only_what_is_passed(self):
+        data = self.ok('update_project', {'project': 'rental-shop', 'status': 'maintenance',
+                                          'add_technologies': ['Redis'], 'remove_technologies': ['MySQL']})
+        p = Project.objects.get(slug='rental-shop')
+        self.assertEqual(p.status, 'maintenance')
+        self.assertEqual(sorted(t.name for t in p.technologies.all()), ['Django', 'Docker', 'Redis', 'Vue'])
+        self.assertEqual(p.client.name, 'Acme Rentals')
+        fields = {f['field']: f for f in CatalogChange.objects.get().fields}
+        self.assertEqual(set(fields), {'status', 'technologies'})
+        self.assertEqual(fields['status'], {'field': 'status', 'before': 'active', 'after': 'maintenance'})
+        self.assertEqual(data['changed'], CatalogChange.objects.get().fields)
+
+    def test_a_refused_update_writes_nothing(self):
+        self.refused('update_project', {'project': 'rental-shop', 'add_technologies': ['Elixir'],
+                                        'remove_technologies': ['Rust']}, '"Rust" isn’t one of')
+        self.assertFalse(Technology.objects.filter(name__in=['Elixir', 'Rust']).exists())
+        self.refused('update_project', {'project': 'rental-shop', 'group': 'nope'}, 'No group is named "nope"')
+        self.refused('update_project', {'project': 'rental-shop', 'description': 'x' * 300}, 'Nothing was saved', 'description')
+        self.assertFalse(CatalogChange.objects.exists())
+
+    def test_an_update_that_changes_nothing_is_not_recorded(self):
+        data = self.ok('update_project', {'project': 'rental-shop', 'status': 'active'})
+        self.assertEqual(data['result'], 'unchanged')
+        self.assertFalse(CatalogChange.objects.exists())
+
+    def test_set_environment_updates_or_creates(self):
+        self.ok('set_environment', {'project': 'rental-shop', 'environment': 'prod',
+                                    'add_urls': ['https://www.shop.acme.example/'], 'deploy': './deploy.sh'})
+        env = Environment.objects.get(project__slug='rental-shop', name='PROD')
+        self.assertEqual(env.urls, ['https://shop.acme.example/', 'https://www.shop.acme.example/'])
+        self.assertEqual(env.deploy, './deploy.sh')
+        change = CatalogChange.objects.get()
+        self.assertEqual((change.target, change.label, change.action), ('environment', 'PROD', 'updated'))
+
+        self.refused('set_environment', {'project': 'rental-shop', 'environment': 'Staging'}, 'pass its kind')
+        self.ok('set_environment', {'project': 'rental-shop', 'environment': 'Staging', 'kind': 'test',
+                                    'platform': 'home-server', 'add_urls': ['https://staging.shop.acme.example/']})
+        staging = Environment.objects.get(project__slug='rental-shop', name='Staging')
+        self.assertEqual((staging.kind, staging.platform.slug), ('test', 'home-server'))
+
+    def test_set_environment_refusals(self):
+        self.refused('set_environment', {'project': 'rental-shop', 'environment': 'PROD', 'add_urls': ['ftp://x.example']},
+                     'not an http(s) URL')
+        self.refused('set_environment', {'project': 'rental-shop', 'environment': 'PROD', 'platform': 'Mars'},
+                     'No platform is named "Mars"')
+        self.refused('set_environment', {'project': 'rental-shop', 'environment': 'PROD', 'remove_urls': ['https://nope.example/']},
+                     'isn’t one of its URLs')
+        self.refused('set_environment', {'project': 'rental-shop', 'environment': 'PROD', 'rename': 'TEST'}, 'already')
+        self.assertFalse(CatalogChange.objects.exists())
+
+    def test_set_dependency_per_environment(self):
+        self.ok('set_dependency', {'project': 'rental-shop', 'depends_on': 'demo-ui', 'environment': 'PROD',
+                                   'version': 'v1.5.0'})
+        dep = Dependency.objects.get(project__slug='rental-shop', depends_on__slug='demo-ui', environment__name='PROD')
+        self.assertEqual((dep.via, dep.version), ('git', 'v1.5.0'))
+        change = CatalogChange.objects.get()
+        self.assertEqual(change.label, '→ Demo UI kit, PROD')
+        self.assertEqual(change.fields, [{'field': 'version', 'before': 'v1.4.0', 'after': 'v1.5.0'}])
+
+        self.ok('set_dependency', {'project': 'old-blog', 'depends_on': 'demo-ui', 'kind': 'ui_library', 'via': 'cdn'})
+        self.assertTrue(Dependency.objects.filter(project__slug='old-blog', depends_on__slug='demo-ui',
+                                                  environment=None, via='cdn').exists())
+        self.refused('set_dependency', {'project': 'old-blog', 'depends_on': 'old-blog'}, 'cannot depend on itself')
+
+    def test_the_change_log_api(self):
+        self.ok('update_project', {'project': 'rental-shop', 'status': 'maintenance'})
+        self.ok('update_project', {'project': 'old-blog', 'description': 'Read only.'})
+        client = APIClient()
+        client.force_authenticate(self.ann)
+        rows = client.get('/api/changes/').json()
+        self.assertEqual([r['project']['slug'] for r in rows], ['old-blog', 'rental-shop'])
+        rows = client.get('/api/changes/?project=rental-shop').json()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['fields'][0]['after'], 'maintenance')
+
+
+class FakeVerifier:
+    async def verify_token(self, token):
+        if token != 'good':
+            return None
+        user = await User.objects.aget(username='ann')
+        return AccessToken(token=token, client_id='claude', scopes=['openid', 'profile', 'email'],
+                           resource=RESOURCE, claims={'user_id': user.pk})
+
+
+MCP_HEADERS = {'Accept': 'application/json, text/event-stream'}
+CATALOG_CALL = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'get_catalog', 'arguments': {}}}
+
+
+@override_settings(**CONNECTOR_SETTINGS)
+class HttpTests(TransactionTestCase):
+    """Over HTTP, as Claude calls it. The app runs in another thread, so the data must be
+    committed (TransactionTestCase)."""
+
+    def setUp(self):
+        User.objects.create(username='ann')
+
+    def http(self, host=SITE):
+        return TestClient(http_app(token_verifier=FakeVerifier()), base_url=host)
+
+    def test_no_token_is_a_401_pointing_at_the_metadata(self):
+        with self.http() as c:
+            response = c.post('/mcp', json=CATALOG_CALL, headers=MCP_HEADERS)
+            self.assertEqual(response.status_code, 401)
+            self.assertIn(f'resource_metadata="{SITE}/.well-known/oauth-protected-resource/mcp"',
+                          response.headers['www-authenticate'])
+            metadata = c.get('/.well-known/oauth-protected-resource/mcp').json()
+        self.assertEqual(metadata['resource'], RESOURCE)
+        self.assertEqual(metadata['authorization_servers'], [ISSUER])
+
+    def test_a_good_token_calls_the_tool(self):
+        with self.http() as c:
+            response = c.post('/mcp', json=CATALOG_CALL, headers={**MCP_HEADERS, 'Authorization': 'Bearer good'})
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()['result']['isError'])
+
+    def test_a_bad_token_is_refused(self):
+        with self.http() as c:
+            response = c.post('/mcp', json=CATALOG_CALL, headers={**MCP_HEADERS, 'Authorization': 'Bearer bad'})
+        self.assertEqual(response.status_code, 401)
+
+    def test_another_host_name_is_refused(self):
+        with self.http(host='https://evil.example') as c:
+            response = c.post('/mcp', json=CATALOG_CALL, headers={**MCP_HEADERS, 'Authorization': 'Bearer good'})
+        self.assertIn(response.status_code, (400, 421))
+
+
+class CommandTests(TestCase):
+    @override_settings(DEBUG=False)
+    def test_dev_user_needs_debug(self):
+        with self.assertRaisesMessage(CommandError, 'development only'):
+            call_command('mcp_serve', dev_user='ann')
+
+    @override_settings(**{**CONNECTOR_SETTINGS, 'MCP_INTROSPECTION_CLIENT_SECRET': ''})
+    def test_refuses_to_start_half_configured(self):
+        with self.assertRaisesMessage(CommandError, 'MCP_INTROSPECTION_CLIENT_SECRET'):
+            call_command('mcp_serve')
