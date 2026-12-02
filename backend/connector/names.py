@@ -6,8 +6,8 @@ refused with the closest names, so Claude can correct itself. Nothing is written
 name in a call has been resolved.
 
 Technologies and clients that don't exist yet are created on the spot, as the web forms do;
-repositories too, when given by a remote URL or a local path. Platforms, groups and services
-must exist: they're created in the web app.
+repositories too, when given by a remote URL or a local path. Platforms, groups, services and
+repository hostings must exist: they're created in the web app.
 """
 from mcp.server.mcpserver.exceptions import ToolError
 from rest_framework import serializers as drf
@@ -131,6 +131,12 @@ def _same_remote(a, b):
     return bool(norm(a)) and norm(a) == norm(b)
 
 
+def _is_at(row, text, is_path):
+    if is_path:
+        return bool(row.local_path) and row.local_path.rstrip('/') == text.rstrip('/')
+    return bool(row.remote_url) and _same_remote(row.remote_url, text)
+
+
 def repository(value, create=False):
     """A repository by name or slug, or by its remote URL or local path. One given by a remote
     or path that isn't in the catalog is created (with `create`): a GitHub one fills in at the
@@ -140,15 +146,33 @@ def repository(value, create=False):
         return pick(Repository.objects.all(), text, 'repository')
     is_path = text.startswith(('/', '~'))
     for row in Repository.objects.all():
-        if is_path and row.local_path and row.local_path.rstrip('/') == text.rstrip('/'):
-            return row
-        if not is_path and row.remote_url and _same_remote(row.remote_url, text):
+        if _is_at(row, text, is_path):
             return row
     if not create:
         raise ToolError(f'No repository in the catalog has {"the path" if is_path else "the remote"} "{text}".')
     serializer = RepositorySerializer(data=_new_repository(text, is_path))
     _check(serializer, 'repository')
     return serializer.save()
+
+
+def project_repository(project_obj, value):
+    """One of the project's repositories, by name or slug, or by its remote URL or local path."""
+    rows = list(project_obj.repositories.all())
+    text = (value or '').strip()
+    if not looks_like_location(text):
+        return pick(rows, text, f'repository of {project_obj.name}', listed_by='get_project')
+    is_path = text.startswith(('/', '~'))
+    for row in rows:
+        if _is_at(row, text, is_path):
+            return row
+    have = ', '.join(_describe(row) for row in rows) or 'none'
+    raise ToolError(f'None of {project_obj.name}’s repositories has {"the path" if is_path else "the remote"} '
+                    f'"{text}" (they are: {have}).')
+
+
+def hosting(value):
+    """A repository hosting's slug, by slug or name."""
+    return pick(RepositoryHosting.objects.all(), value, 'repository hosting').slug
 
 
 def _new_repository(text, is_path):

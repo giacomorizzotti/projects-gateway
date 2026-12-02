@@ -215,10 +215,17 @@ class ToolListTests(DemoCatalog):
             async with Client(self.server) as client:
                 return (await client.list_tools()).tools
         tools = async_to_sync(run)()
-        self.assertEqual(len(tools), 7)
+        self.assertEqual(len(tools), 8)
         for tool in tools:
             self.assertTrue(tool.title)
             self.assertTrue(tool.annotations.read_only_hint or tool.annotations.destructive_hint is not None, tool.name)
+        runtime = next(t for t in tools if t.name == 'set_environment').input_schema['properties']['runtime']
+        self.assertIn({'type': 'string', 'maxLength': 100}, runtime['anyOf'])
+
+    def test_a_value_too_long_is_refused_by_its_argument_before_the_call(self):
+        self.refused('set_environment', {'project': 'rental-shop', 'environment': 'PROD', 'runtime': 'x' * 101},
+                     'runtime', '100 characters')
+        self.assertFalse(CatalogChange.objects.exists())
 
     def test_unknown_arguments_are_refused_and_nothing_is_written(self):
         self.refused('update_project', {'project': 'rental-shop', 'tech': ['Go']}, 'tech', 'add_technologies')
@@ -290,12 +297,55 @@ class WriteTests(DemoCatalog):
                                         'remove_technologies': ['Rust']}, '"Rust" isn’t one of')
         self.assertFalse(Technology.objects.filter(name__in=['Elixir', 'Rust']).exists())
         self.refused('update_project', {'project': 'rental-shop', 'group': 'nope'}, 'No group is named "nope"')
-        self.refused('update_project', {'project': 'rental-shop', 'description': 'x' * 300}, 'Nothing was saved', 'description')
+        self.refused('update_project', {'project': 'rental-shop', 'description': 'x' * 300}, 'description',
+                     'at most 255 characters')
         self.assertFalse(CatalogChange.objects.exists())
 
     def test_an_update_that_changes_nothing_is_not_recorded(self):
         data = self.ok('update_project', {'project': 'rental-shop', 'status': 'active'})
         self.assertEqual(data['result'], 'unchanged')
+        self.assertFalse(CatalogChange.objects.exists())
+
+    def test_update_project_fixes_a_slug(self):
+        self.ok('update_project', {'project': 'rental-shop', 'slug': 'rental-shop-app'})
+        self.assertTrue(Project.objects.filter(slug='rental-shop-app').exists())
+        self.assertEqual(CatalogChange.objects.get().fields,
+                         [{'field': 'slug', 'before': 'rental-shop', 'after': 'rental-shop-app'}])
+        self.refused('update_project', {'project': 'rental-shop-app', 'slug': 'old-blog'}, 'already exists')
+        self.refused('update_project', {'project': 'rental-shop-app', 'slug': 'not a slug'}, 'slug')
+        self.refused('update_project', {'project': 'rental-shop-app', 'slug': ' '}, 'needs a slug')
+        self.assertEqual(CatalogChange.objects.count(), 1)
+
+    def test_update_repository(self):
+        data = self.ok('update_repository', {'project': 'old-blog', 'repository': '/home/projects/demo/old-blog',
+                                             'local_path': '/home/projects/demo/blog/', 'hosting': 'Bitbucket',
+                                             'remote': 'git@bitbucket.org:demo/old-blog.git'})
+        repo = Repository.objects.get(slug='old-blog')
+        self.assertEqual((repo.local_path, repo.hosting, repo.remote_url),
+                         ('/home/projects/demo/blog', 'bitbucket', 'git@bitbucket.org:demo/old-blog.git'))
+        change = CatalogChange.objects.get()
+        self.assertEqual((change.target, change.label, change.project.slug), ('repository', 'old-blog', 'old-blog'))
+        self.assertIn({'field': 'hosting', 'before': 'Local only', 'after': 'Bitbucket'}, change.fields)
+        self.assertEqual(data['changed'], change.fields)
+        self.assertNotIn('also_in', data)
+
+        Project.objects.get(slug='northwind-site').repositories.add(repo)
+        data = self.ok('update_repository', {'project': 'old-blog', 'repository': 'old-blog', 'notes': 'Moved.'})
+        self.assertEqual(data['also_in'], ['Northwind Bakery website'])
+
+    def test_update_repository_refusals(self):
+        self.refused('update_repository', {'project': 'old-blog', 'repository': 'rental-shop', 'notes': 'x'},
+                     'No repository of Old blog is named "rental-shop"')
+        self.refused('update_repository', {'project': 'old-blog', 'repository': '/somewhere/else', 'notes': 'x'},
+                     'None of Old blog’s repositories has the path')
+        self.refused('update_repository', {'project': 'old-blog', 'repository': 'old-blog', 'hosting': 'Codeberg'},
+                     'No repository hosting is named "Codeberg"')
+        self.refused('update_repository', {'project': 'old-blog', 'repository': 'old-blog'}, 'Nothing to update')
+        Repository.objects.filter(slug='rental-shop').update(github_id=42)
+        self.refused('update_repository', {'project': 'rental-shop', 'repository': 'rental-shop', 'private': False,
+                                           'local_path': '/srv/shop'}, 'synced from GitHub', 'private')
+        self.assertEqual(Repository.objects.get(slug='rental-shop').local_path, '/home/projects/demo/rental-shop')
+        self.ok('update_repository', {'project': 'rental-shop', 'repository': 'rental-shop', 'hosting': 'github'})
         self.assertFalse(CatalogChange.objects.exists())
 
     def test_set_environment_updates_or_creates(self):

@@ -340,8 +340,9 @@ class CatalogChange(models.Model):
         PROJECT = 'project', 'Project'
         ENVIRONMENT = 'environment', 'Environment'
         DEPENDENCY = 'dependency', 'Dependency'
+        REPOSITORY = 'repository', 'Repository'
 
-    at = models.DateTimeField(auto_now_add=True)
+    at =models.DateTimeField(auto_now_add=True)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                              related_name='+')
     username = models.CharField(max_length=150, blank=True)      # kept if the user goes
@@ -351,7 +352,8 @@ class CatalogChange(models.Model):
     project = models.ForeignKey(Project, null=True, blank=True, on_delete=models.SET_NULL,
                                 related_name='changes')
     project_name = models.CharField(max_length=120)               # kept if the project goes
-    # The environment's name, or the dependency ("→ demo-ui, PROD"); blank for the project itself.
+    # The environment's or repository's name, or the dependency ("→ demo-ui, PROD"); blank for
+    # the project itself. A repository's change is filed under the project it was named through.
     label = models.CharField(max_length=255, blank=True)
     # [{"field": "urls", "before": [...], "after": [...]}]; "before" is null on a create.
     fields = models.JSONField(default=list)

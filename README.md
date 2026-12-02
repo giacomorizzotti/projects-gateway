@@ -45,7 +45,7 @@ A planner in the gateway, and an agent on each server.
 An optional remote MCP server at `/mcp`. Add it once to Claude as a custom connector, and every Claude session on that account can read the catalog and keep it up to date (Claude Code included):
 
 - **Reads:** the catalog's vocabulary with every project on one line (`get_catalog`), which project a name, URL, domain, repository or folder belongs to (`search`), and everything about one project, with its live status and what needs attention (`get_project`).
-- **Writes:** `create_project`, `update_project`, `set_environment` and `set_dependency`.
+- **Writes:** `create_project`, `update_project`, `update_repository`, `set_environment` and `set_dependency`.
   - They go through the same validation as the web forms.
   - They name things by slug or name, never by id, so the approval Claude asks for reads "Rental shop", not "project 12".
   - Technologies, services and repositories are added or removed one at a time, never replaced as a whole.

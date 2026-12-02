@@ -36,8 +36,9 @@ The gateway health-checks every URL and shows what needs attention.
 
 Keep it true. After you change how a project runs or is built (an environment or URL added or \
 moved, a new path or deploy method, a repository, a technology, how it includes another \
-project), call get_project for it and update the gateway with update_project, set_environment \
-or set_dependency. To tell which project a folder or site is, search with its path or URL.
+project), call get_project for it and update the gateway with update_project, \
+update_repository, set_environment or set_dependency. To tell which project a folder or site \
+is, search with its path or URL.
 
 Everything is named by slug or name, never by id: get_catalog lists the groups, platforms, \
 clients, technologies, services and projects. A name that matches more than one thing is \
@@ -45,6 +46,9 @@ refused with the candidates; pass the slug then. The user approves every write a
 arguments, so names tell them what will happen. Writes never delete anything (that's done in \
 the web app), and each one is recorded in the gateway's change log with the values before \
 and after.
+
+Never write secrets into it (passwords, keys, tokens, .env values): say where they live \
+instead.
 """
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
@@ -58,6 +62,7 @@ TOOLS = [
     (tools.get_project, 'Get project', READ_ONLY),
     (tools.create_project, 'Create project', CREATE),
     (tools.update_project, 'Update project', UPDATE),
+    (tools.update_repository, 'Update repository', UPDATE),
     (tools.set_environment, 'Set environment', UPDATE),
     (tools.set_dependency, 'Set dependency', UPDATE),
 ]

@@ -1,4 +1,4 @@
-"""The connector's tools: three reads and four writes over the catalog.
+"""The connector's tools: three reads and five writes over the catalog.
 
 Plain synchronous functions on the ORM (server.py runs them in Django's thread). Every argument
 names things by slug or name (names.py), and nothing a tool returns carries a database id:
@@ -23,8 +23,9 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from catalog.models import (CatalogChange, Client, Dependency, Environment, Platform, PlatformKind, Project,
-                            ProjectGroup, Service, Technology, TechnologyCategory)
-from catalog.serializers import DependencySerializer, EnvironmentSerializer, ProjectSerializer
+                            ProjectGroup, Repository, RepositoryHosting, Service, Technology, TechnologyCategory)
+from catalog.serializers import (DependencySerializer, EnvironmentSerializer, ProjectSerializer,
+                                 RepositorySerializer)
 from domains.models import Domain
 from monitoring import attention
 from monitoring.models import UrlCheck
@@ -42,6 +43,12 @@ DependencyVia = Literal[tuple(Dependency.Via.values) + ('',)]
 
 ProjectName = Annotated[str, Field(description='The project’s slug or name (get_catalog lists them).')]
 Names = list[str] | None
+
+
+def _max(model, field):
+    """A text field's length limit, for the tools' schemas: a longer value is refused before
+    the call, by its argument, and Claude sees the limit up front."""
+    return model._meta.get_field(field).max_length
 
 
 # Reads
@@ -67,6 +74,7 @@ def get_catalog() -> dict[str, Any]:
         'dependency_kinds': Dependency.Kind.values,
         'dependency_vias': dict(Dependency.Via.choices),
         'platforms': [f'{p.name} ({p.slug}): {kinds.get(p.kind, p.kind)}' for p in Platform.objects.all()],
+        'repository_hostings': [f'{h.name} ({h.slug})' for h in RepositoryHosting.objects.all()],
         'clients': [c.name for c in Client.objects.all()],
         'technologies': dict(sorted(technologies.items())),
         'services': [f'{s.name} ({s.slug})' + (f': {s.kind}' if s.kind else '') for s in Service.objects.all()],
@@ -174,6 +182,7 @@ def get_project(project: ProjectName) -> dict[str, Any]:
     linked = {d.pk for d in p.domains.all()}
     domains = [d for d in Domain.objects.all() if d.pk in linked or any(d.covers(h) for h in hosts)]
     group = ProjectGroup.objects.filter(slug=p.group).first()
+    hostings = dict(RepositoryHosting.objects.values_list('slug', 'name'))
     return _compact({
         'name': p.name,
         'slug': p.slug,
@@ -192,8 +201,9 @@ def get_project(project: ProjectName) -> dict[str, Any]:
             'live': live.get(e.pk),
         }) for e in p.environments.all()],
         'repositories': [_compact({
-            'name': r.name, 'hosting': r.hosting, 'remote': r.remote_url, 'local_path': r.local_path,
-            'github': r.github_url, 'private': r.private, 'archived': r.archived or None,
+            'name': r.name, 'slug': r.slug, 'hosting': hostings.get(r.hosting, r.hosting), 'remote': r.remote_url,
+            'local_path': r.local_path, 'github': r.github_url, 'private': r.private,
+            'archived': r.archived or None, 'notes': r.notes,
         }) for r in p.repositories.all()],
         'depends_on': [_compact({
             'project': f'{d.depends_on.name} ({d.depends_on.slug})', 'kind': d.kind, 'via': d.via,
@@ -243,7 +253,7 @@ def _user():
 def project_snapshot(p):
     p = Project.objects.select_related('client').get(pk=p.pk)
     return {
-        'name': p.name, 'group': p.group, 'status': p.status,
+        'name': p.name, 'slug': p.slug, 'group': p.group, 'status': p.status,
         'client': p.client.name if p.client else '',
         'description': p.description, 'notes': p.notes, 'notes_markdown': p.notes_markdown,
         'technologies': sorted(t.name for t in p.technologies.all()),
@@ -265,6 +275,13 @@ def environment_snapshot(e):
 def dependency_snapshot(d):
     d = Dependency.objects.get(pk=d.pk)
     return {'kind': d.kind, 'via': d.via, 'version': d.version, 'reference': d.reference, 'notes': d.notes}
+
+
+def repository_snapshot(r):
+    r = Repository.objects.get(pk=r.pk)
+    hosting = RepositoryHosting.objects.filter(slug=r.hosting).first()
+    return {'name': r.name, 'hosting': hosting.name if hosting else r.hosting, 'remote': r.remote_url,
+            'local_path': r.local_path, 'private': r.private, 'notes': r.notes}
 
 
 def _diff(before, after):
@@ -309,11 +326,12 @@ def _apply(current, add, remove, resolve, what, owner):
 
 
 def create_project(
-    name: str,
+    name: Annotated[str, Field(max_length=_max(Project, 'name'))],
     group: Annotated[str, Field(description='The group’s slug or name (get_catalog lists them).')],
     status: ProjectStatus = 'active',
     client: Annotated[str | None, Field(description='Its name; a new one is created.')] = None,
-    description: Annotated[str | None, Field(description='One plain line, shown on the dashboard card.')] = None,
+    description: Annotated[str | None, Field(description='One plain line, shown on the dashboard card.',
+                                             max_length=_max(Project, 'description'))] = None,
     notes: Annotated[str | None, Field(description='Longer notes.')] = None,
     notes_markdown: Annotated[bool, Field(description='The notes are Markdown (else plain text).')] = True,
     technologies: Annotated[Names, Field(description='Names; new ones are created.')] = None,
@@ -343,11 +361,15 @@ def create_project(
 
 def update_project(
     project: ProjectName,
-    name: str | None = None,
+    name: Annotated[str | None, Field(max_length=_max(Project, 'name'))] = None,
+    slug: Annotated[str | None, Field(description=(
+        'A new slug: the project page’s address, letters, digits and hyphens (kebab-case, like the '
+        'name). Links to the old address stop working.'), max_length=_max(Project, 'slug'))] = None,
     group: Annotated[str | None, Field(description='The group’s slug or name.')] = None,
     status: ProjectStatus | None = None,
     client: Annotated[str | None, Field(description='Its name (a new one is created); "" for none.')] = None,
-    description: Annotated[str | None, Field(description='One plain line; replaces the current one.')] = None,
+    description: Annotated[str | None, Field(description='One plain line; replaces the current one.',
+                                             max_length=_max(Project, 'description'))] = None,
     notes: Annotated[str | None, Field(description='Replaces all the notes: read them first with get_project.')] = None,
     notes_markdown: bool | None = None,
     add_technologies: Annotated[Names, Field(description='Names; new ones are created.')] = None,
@@ -358,14 +380,19 @@ def update_project(
         'Names or slugs, or remote URLs or local paths: one not in the catalog yet is added.'))] = None,
     remove_repositories: Names = None,
 ) -> dict[str, Any]:
-    """Change a project's own fields, and add or remove its technologies, services and
-    repositories one by one. Only what's passed changes; "" empties a text field."""
+    """Change a project's own fields (its slug too), and add or remove its technologies,
+    services and repositories one by one. A repository's own fields (path, remote…) change with
+    update_repository. Only what's passed changes; "" empties a text field."""
     p = names.project(project)
     with transaction.atomic():
         before = project_snapshot(p)
         payload = {}
         if name is not None:
             payload['name'] = name.strip()
+        if slug is not None:
+            if not slug.strip():
+                raise ToolError('A project needs a slug: pass the new one.')
+            payload['slug'] = slug.strip()
         if group is not None:
             payload['group'] = names.group(group)
         if status is not None:
@@ -393,6 +420,61 @@ def update_project(
     return {'result': 'updated' if fields else 'unchanged', 'project': f'{p.name} ({p.slug})', 'changed': fields}
 
 
+def update_repository(
+    project: ProjectName,
+    repository: Annotated[str, Field(description=(
+        'One of the project’s repositories: its name or slug, or its remote or local path '
+        '(get_project lists them).'))],
+    rename: Annotated[str | None, Field(description='A new name for it.', max_length=_max(Repository, 'name'))] = None,
+    hosting: Annotated[str | None, Field(description=(
+        'Where it’s hosted: a repository hosting’s slug or name (get_catalog lists them).'))] = None,
+    remote: Annotated[str | None, Field(description='Its git remote URL; "" for none.',
+                                        max_length=_max(Repository, 'remote_url'))] = None,
+    local_path: Annotated[str | None, Field(description=(
+        'The folder of your working copy, "" for none (the host scan matches the ones on its own '
+        'machine). Where each environment runs from is set_environment’s path.'),
+        max_length=_max(Repository, 'local_path'))] = None,
+    private: bool | None = None,
+    notes: Annotated[str | None, Field(description='Replaces its notes.')] = None,
+) -> dict[str, Any]:
+    """Change one of a project's repositories: its name, hosting, remote, local path, privacy
+    or notes. A repository shared by several projects changes for all of them (the answer
+    lists the others). For a GitHub repository the sync sets hosting and privacy, so those
+    can't be changed here. Only what's passed changes; "" empties a text field."""
+    p = names.project(project)
+    repo = names.project_repository(p, repository)
+    with transaction.atomic():
+        before = repository_snapshot(repo)
+        payload = {}
+        if rename is not None:
+            payload['name'] = rename.strip()
+        if hosting is not None:
+            payload['hosting'] = names.hosting(hosting)
+        if private is not None:
+            payload['private'] = private
+        synced = [field for field in ('hosting', 'private') if field in payload and payload[field] != getattr(repo, field)]
+        if repo.github_id and synced:
+            raise ToolError(f'{repo.name} is synced from GitHub, which sets its {" and ".join(synced)}. Nothing was saved.')
+        if remote is not None:
+            payload['remote_url'] = remote.strip()
+        if local_path is not None:
+            path = local_path.strip()
+            payload['local_path'] = path.rstrip('/') or path
+        if notes is not None:
+            payload['notes'] = notes
+        if not payload:
+            raise ToolError('Nothing to update: pass at least one field.')
+        repo = _save(RepositorySerializer(repo, data=payload, partial=True))
+        fields = _record(CatalogChange.Action.UPDATED, CatalogChange.Target.REPOSITORY, p, repo.name, before,
+                         repository_snapshot(repo))
+    result = {'result': 'updated' if fields else 'unchanged', 'project': f'{p.name} ({p.slug})',
+              'repository': f'{repo.name} ({repo.slug})', 'changed': fields}
+    others = [o.name for o in repo.projects.exclude(pk=p.pk)]
+    if others:
+        result['also_in'] = others
+    return result
+
+
 def _kind_from_name(name):
     folded = name.strip().casefold()
     for value, label in Environment.Kind.choices:
@@ -405,15 +487,18 @@ def set_environment(
     project: ProjectName,
     environment: Annotated[str, Field(description=(
         'The environment’s name (PROD, TEST, DEV, Local…): updated if the project has one by that '
-        'name, created otherwise.'))],
-    rename: Annotated[str | None, Field(description='A new name for it.')] = None,
+        'name, created otherwise.'), max_length=_max(Environment, 'name'))],
+    rename: Annotated[str | None, Field(description='A new name for it.', max_length=_max(Environment, 'name'))] = None,
     kind: EnvironmentKind | None = None,
     add_urls: Annotated[Names, Field(description='Its public http(s) URLs to add (each is health-checked).')] = None,
     remove_urls: Names = None,
     platform: Annotated[str | None, Field(description='The platform’s slug or name; "" for none.')] = None,
-    runtime: Annotated[str | None, Field(description='e.g. "Docker Compose", "gunicorn + systemd".')] = None,
-    path: Annotated[str | None, Field(description='Where it lives on the platform.')] = None,
-    deploy: Annotated[str | None, Field(description='How it’s deployed (a command, a script, a push…).')] = None,
+    runtime: Annotated[str | None, Field(description='Short: e.g. "Docker Compose", "gunicorn + systemd"; details go in notes.',
+                                         max_length=_max(Environment, 'runtime'))] = None,
+    path: Annotated[str | None, Field(description='Where it lives on the platform.',
+                                      max_length=_max(Environment, 'path'))] = None,
+    deploy: Annotated[str | None, Field(description='How it’s deployed (a command, a script, a push…).',
+                                        max_length=_max(Environment, 'deploy'))] = None,
     checks_enabled: Annotated[bool | None, Field(description='Health checks: off for hosts the gateway can’t reach.')] = None,
     notes: Annotated[str | None, Field(description='Replaces its notes.')] = None,
 ) -> dict[str, Any]:
@@ -473,9 +558,11 @@ def set_dependency(
     kind: DependencyKind | None = None,
     via: Annotated[DependencyVia | None, Field(description=(
         'How it’s included, which decides how a change reaches it (get_catalog lists the meanings); "" for unknown.'))] = None,
-    version: Annotated[str | None, Field(description='@main, v1.6, a commit… "" for none.')] = None,
-    reference: Annotated[str | None, Field(description='The URL, path or remote it’s included from.')] = None,
-    notes: str | None = None,
+    version: Annotated[str | None, Field(description='@main, v1.6, a commit… "" for none.',
+                                         max_length=_max(Dependency, 'version'))] = None,
+    reference: Annotated[str | None, Field(description='The URL, path or remote it’s included from.',
+                                           max_length=_max(Dependency, 'reference'))] = None,
+    notes: Annotated[str | None, Field(max_length=_max(Dependency, 'notes'))] = None,
 ) -> dict[str, Any]:
     """Create or update how one project depends on another: an app on its API or the auth
     server, a site on a UI library (by CDN, symlink, git clone…). Only what's passed changes."""
