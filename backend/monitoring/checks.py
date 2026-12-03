@@ -290,7 +290,7 @@ def dns_match(ips, nets):
 
 def targets():
     """(environment, url) for every URL due a check."""
-    envs = (Environment.objects.filter(checks_enabled=True)
+    envs = (Environment.objects.filter(checks_enabled=True, planned=False)
             .exclude(project__status__in=SKIPPED_STATUSES)
             .exclude(project__group__in=ProjectGroup.objects.filter(hidden=True).values('slug'))
             .select_related('project', 'platform'))

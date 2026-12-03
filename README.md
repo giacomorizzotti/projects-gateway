@@ -9,7 +9,7 @@ It's made for one person or a small studio with dozens of sites spread over a ho
 ### The catalog
 
 - **Projects**, in groups you define (the dashboard's sections). Each has a client, a status (active, in development, maintenance, discontinued, archived), a one-line description and Markdown notes.
-- **Environments**: a project's PROD, TEST, DEV or local copies. Each has its URLs, the platform it runs on, the path there, its runtime, how it's deployed, and whether it's health-checked.
+- **Environments**: a project's PROD, TEST, DEV or local copies. Each has its URLs, the platform it runs on, the path there, its runtime, the git branch it runs from, how it's deployed, and whether it's health-checked. One that isn't live yet is marked planned and never checked.
 - **Platforms**: where things run. A home server, a VPS, shared hosting, a client's server, a LAN device, third-party hosting or any kind you add, each with its provider, IPv4 and IPv6 addresses (or a dynamic DNS name), hostnames, OS, admin links and cleanup notes. A platform's page shows every project on it: what breaks if it goes down.
 - **Repositories** on GitHub, Bitbucket, a host's deploy remote, or local only, each linked to one or more projects.
 - **Dependencies** between projects, such as a site using a UI library or an app logging in through an auth server. Each records *how* it's included: a CDN link at a version, a symlink, a build from source, a git clone, a copy or a package. That decides how a change reaches it: at once, at the next build, or only by hand. The dashboard draws them as a tree, with "live", "manual" and "pinned" badges.

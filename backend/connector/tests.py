@@ -240,6 +240,8 @@ class ReadTests(DemoCatalog):
         self.assertIn('Django', data['technologies']['Framework'])
         line = next(p for p in data['projects'] if p.startswith('Rental shop'))
         self.assertIn('PROD: https://shop.acme.example/ on Cloud VPS', line)
+        line = next(p for p in data['projects'] if p.startswith('Shop API'))
+        self.assertIn('TEST (planned): https://test.api.shop.acme.example/', line)
         self.assertNotIn('"id"', json.dumps(data))
 
     def test_search_by_url_domain_path_and_repository(self):
@@ -249,6 +251,7 @@ class ReadTests(DemoCatalog):
         self.assertIn('rental-shop', found('acme.example'))
         self.assertEqual(found('/home/projects/demo/old-blog/wp-content/themes'), ['old-blog'])
         self.assertIn('rental-shop', found('git@github.com:demo/rental-shop.git'))
+        self.assertEqual(found('develop'), ['rental-shop'])
         self.refused('search', {'query': 'x'}, 'at least 2')
 
     def test_get_project_has_live_status_and_what_needs_attention(self):
@@ -262,6 +265,10 @@ class ReadTests(DemoCatalog):
         self.assertTrue(any('Rental shop' in i['title'] or 'shop.acme.example' in i['title']
                             for i in data['needs_attention']))
         self.assertIn({'project': 'Shop API (shop-api)', 'kind': 'backend', 'via': 'api'}, data['depends_on'])
+        self.assertEqual(prod['branch'], 'main')
+        self.assertNotIn('planned', prod)
+        api_test = next(e for e in self.ok('get_project', {'project': 'shop-api'})['environments'] if e['name'] == 'TEST')
+        self.assertEqual((api_test['planned'], api_test['health_checks']), (True, 'off (planned)'))
 
 
 class WriteTests(DemoCatalog):
@@ -362,6 +369,15 @@ class WriteTests(DemoCatalog):
                                     'platform': 'home-server', 'add_urls': ['https://staging.shop.acme.example/']})
         staging = Environment.objects.get(project__slug='rental-shop', name='Staging')
         self.assertEqual((staging.kind, staging.platform.slug), ('test', 'home-server'))
+
+    def test_set_environment_branch_and_planned(self):
+        self.ok('set_environment', {'project': 'rental-shop', 'environment': 'STAGE', 'kind': 'test',
+                                    'branch': 'release', 'planned': True})
+        stage = Environment.objects.get(project__slug='rental-shop', name='STAGE')
+        self.assertEqual((stage.branch, stage.planned), ('release', True))
+        self.ok('set_environment', {'project': 'rental-shop', 'environment': 'STAGE', 'planned': False})
+        change = CatalogChange.objects.first()
+        self.assertEqual(change.fields, [{'field': 'planned', 'before': True, 'after': False}])
 
     def test_set_environment_refusals(self):
         self.refused('set_environment', {'project': 'rental-shop', 'environment': 'PROD', 'add_urls': ['ftp://x.example']},

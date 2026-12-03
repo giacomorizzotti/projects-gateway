@@ -89,15 +89,16 @@ def _project_line(p, group_names):
     envs = []
     for e in p.environments.all():
         where = ', '.join(e.urls) or e.path
-        envs.append(e.name + (f': {where}' if where else '') + (f' on {e.platform.name}' if e.platform else ''))
+        envs.append(e.name + (' (planned)' if e.planned else '') + (f': {where}' if where else '')
+                    + (f' on {e.platform.name}' if e.platform else ''))
     return head + (f' — {"; ".join(envs)}' if envs else '')
 
 
 def search(query: Annotated[str, Field(description=(
-        'A project’s name, a URL or domain, a repository’s name or remote, or a local path (a folder '
-        'inside a project finds it too). At least 2 characters.'))]) -> dict[str, Any]:
-    """Find the projects a name, URL, domain, repository or path belongs to, each with what
-    matched. Use it to tell which project the folder or site you're working on is."""
+        'A project’s name, a URL or domain, a repository’s name or remote, a local path (a folder '
+        'inside a project finds it too) or a branch name. At least 2 characters.'))]) -> dict[str, Any]:
+    """Find the projects a name, URL, domain, repository, path or branch belongs to, each with
+    what matched. Use it to tell which project the folder or site you're working on is."""
     text = query.strip()
     if len(text) < 2:
         raise ToolError('Search needs at least 2 characters.')
@@ -124,6 +125,8 @@ def search(query: Annotated[str, Field(description=(
                     matched.append(f'{e.name} URL {url}')
             if path_hit(e.path):
                 matched.append(f'{e.name} path {e.path}')
+            if e.branch and e.branch.casefold() == folded:
+                matched.append(f'{e.name} branch {e.branch}')
         for r in p.repositories.all():
             if folded in r.name.casefold() or (r.remote_url and folded in r.remote_url.casefold()):
                 matched.append(f'repository {r.name}')
@@ -194,10 +197,11 @@ def get_project(project: ProjectName) -> dict[str, Any]:
         'notes_format': 'markdown' if p.notes_markdown else 'plain',
         'technologies': sorted(t.name for t in p.technologies.all()),
         'environments': [_compact({
-            'name': e.name, 'kind': e.kind, 'urls': e.urls,
+            'name': e.name, 'kind': e.kind, 'planned': e.planned or None, 'urls': e.urls,
             'platform': e.platform.name if e.platform else None,
-            'runtime': e.runtime, 'path': e.path, 'deploy': e.deploy,
-            'health_checks': 'on' if e.checks_enabled else 'off', 'notes': e.notes,
+            'runtime': e.runtime, 'path': e.path, 'branch': e.branch, 'deploy': e.deploy,
+            'health_checks': 'off (planned)' if e.planned else 'on' if e.checks_enabled else 'off',
+            'notes': e.notes,
             'live': live.get(e.pk),
         }) for e in p.environments.all()],
         'repositories': [_compact({
@@ -267,8 +271,8 @@ def environment_snapshot(e):
     return {
         'name': e.name, 'kind': e.kind, 'urls': list(e.urls),
         'platform': e.platform.name if e.platform else '',
-        'runtime': e.runtime, 'path': e.path, 'deploy': e.deploy,
-        'checks_enabled': e.checks_enabled, 'notes': e.notes,
+        'runtime': e.runtime, 'path': e.path, 'branch': e.branch, 'deploy': e.deploy,
+        'planned': e.planned, 'checks_enabled': e.checks_enabled, 'notes': e.notes,
     }
 
 
@@ -497,8 +501,12 @@ def set_environment(
                                          max_length=_max(Environment, 'runtime'))] = None,
     path: Annotated[str | None, Field(description='Where it lives on the platform.',
                                       max_length=_max(Environment, 'path'))] = None,
+    branch: Annotated[str | None, Field(description='The git branch it runs from (main, develop…); "" for none.',
+                                        max_length=_max(Environment, 'branch'))] = None,
     deploy: Annotated[str | None, Field(description='How it’s deployed (a command, a script, a push…).',
                                         max_length=_max(Environment, 'deploy'))] = None,
+    planned: Annotated[bool | None, Field(description=(
+        'Not live yet: shown as planned and never health-checked. False once it goes live.'))] = None,
     checks_enabled: Annotated[bool | None, Field(description='Health checks: off for hosts the gateway can’t reach.')] = None,
     notes: Annotated[str | None, Field(description='Replaces its notes.')] = None,
 ) -> dict[str, Any]:
@@ -536,8 +544,8 @@ def set_environment(
             payload['urls'] = urls
         if platform is not None:
             payload['platform'] = names.platform(platform).pk if platform.strip() else None
-        for field, value in (('runtime', runtime), ('path', path), ('deploy', deploy),
-                             ('checks_enabled', checks_enabled), ('notes', notes)):
+        for field, value in (('runtime', runtime), ('path', path), ('branch', branch), ('deploy', deploy),
+                             ('planned', planned), ('checks_enabled', checks_enabled), ('notes', notes)):
             if value is not None:
                 payload[field] = value
         if env is not None and not payload:

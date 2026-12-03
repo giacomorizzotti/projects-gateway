@@ -44,7 +44,7 @@ function haystack(p) {
     p.name, p.slug, p.description, p.client_name, p.group_label, p.status_label,
     ...p.technology_names,
     ...p.repositories.map(r => r.name),
-    ...p.environments.flatMap(e => [e.name, e.path, e.platform_detail?.name, ...e.urls]),
+    ...p.environments.flatMap(e => [e.name, e.path, e.branch, e.platform_detail?.name, ...e.urls]),
   ].filter(Boolean).join(' ').toLowerCase()
 }
 

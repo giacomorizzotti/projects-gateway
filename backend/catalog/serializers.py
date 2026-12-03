@@ -212,7 +212,7 @@ class EnvironmentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Environment
         fields = ['id', 'project', 'name', 'kind', 'kind_label', 'urls', 'platform', 'platform_detail',
-                  'runtime', 'path', 'deploy', 'checks_enabled', 'notes', 'position']
+                  'runtime', 'path', 'branch', 'deploy', 'planned', 'checks_enabled', 'notes', 'position']
         extra_kwargs = {'position': {'required': False}}
 
     def validate_urls(self, value):

@@ -83,8 +83,8 @@ projects:
     technologies: [Django, Vue, MySQL, Docker]
     repositories: [rental-shop]
     environments:
-      - {name: PROD, kind: prod, urls: ['https://shop.acme.example/'], platform: cloud-vps, runtime: Docker Compose, deploy: git pull + docker compose up -d --build}
-      - {name: TEST, kind: test, urls: ['https://test.shop.acme.example/'], platform: home-server, runtime: gunicorn + nginx}
+      - {name: PROD, kind: prod, urls: ['https://shop.acme.example/'], platform: cloud-vps, runtime: Docker Compose, branch: main, deploy: git pull + docker compose up -d --build}
+      - {name: TEST, kind: test, urls: ['https://test.shop.acme.example/'], platform: home-server, runtime: gunicorn + nginx, branch: develop}
       - {name: Local, kind: local, urls: ['http://localhost:5199/'], checks: false}
     depends_on:
       - {project: demo-ui, kind: ui_library, environment: TEST, via: symlink, reference: frontend/src/ui}
@@ -106,6 +106,8 @@ projects:
     repositories: [rental-shop]
     environments:
       - {name: PROD, kind: prod, urls: ['https://api.shop.acme.example/'], platform: cloud-vps}
+      - {name: TEST, kind: test, urls: ['https://test.api.shop.acme.example/'], platform: home-server, planned: true,
+         notes: Not set up yet; the app's TEST uses PROD's API until then.}
 
   - slug: northwind-site
     name: Northwind Bakery website

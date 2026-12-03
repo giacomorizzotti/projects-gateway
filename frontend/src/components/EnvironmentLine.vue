@@ -1,6 +1,7 @@
 <script setup>
-// One environment on one line: kind badge, its first URL (or local path), and the platform.
-// A status dot before the URL once the worker has checked it (not for checks off).
+// One environment on one line: kind badge (and "planned"), its first URL (or local path), and
+// the platform. A status dot before the URL once the worker has checked it (not for checks off
+// or planned).
 import { computed } from 'vue'
 import { Server } from '@iconoir/vue'
 import StatusDot from '@/components/StatusDot.vue'
@@ -22,6 +23,7 @@ const checks = computed(() => status.byEnvironment[props.env.id] || [])
 <template>
   <span class="wrap-anywhere flex g-0 align-items-center">
     <span :class="[envClass(env.kind), 'XS me-05 mb-025']">{{ label }}</span>
+    <span v-if="env.planned" class="dark-grey-box XS me-05 mb-025">planned</span>
   </span>
   <span class="wrap-anywhere flex g-0 align-items-center">
     <StatusDot v-if="checks.length" :checks="checks" class="me-05"/>

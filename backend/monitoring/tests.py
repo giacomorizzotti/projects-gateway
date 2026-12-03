@@ -130,12 +130,13 @@ class RunTests(TestCase):
         internal = Project.objects.create(name='LAN', slug='lan', group='tools')
         Environment.objects.create(project=internal, name='DEV', urls=['http://10.0.0.5/'],
                                    checks_enabled=False)
+        Environment.objects.create(project=cls.project, name='NEXT', urls=['https://next.example/'], planned=True)
 
     def run_with(self, results, now=NOW):
         with mock.patch.object(checks, 'resolve', return_value=[]):
             return checks.run(now=now, check=lambda url, **kw: results[url])
 
-    def test_saves_one_row_per_url_and_skips_archived_and_disabled(self):
+    def test_saves_one_row_per_url_and_skips_archived_disabled_and_planned(self):
         result = self.run_with({'https://a.example/': up(), 'https://b.example/': up()})
         self.assertEqual(result, {'checked': 2, 'up': 2, 'down': 0, 'failing': 0, 'offline': False})
         self.assertEqual(set(UrlCheck.objects.values_list('url', flat=True)),

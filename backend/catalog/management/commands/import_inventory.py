@@ -23,7 +23,7 @@ PLATFORM_FIELDS = ['name', 'kind', 'provider', 'location', 'public_ips', 'dynami
                    'os', 'notes', 'cleanup_notes']
 REPOSITORY_FIELDS = ['name', 'hosting', 'remote_url', 'local_path', 'private', 'notes']
 PROJECT_FIELDS = ['name', 'group', 'status', 'description', 'notes']
-ENVIRONMENT_FIELDS = ['name', 'kind', 'urls', 'runtime', 'path', 'deploy', 'notes']
+ENVIRONMENT_FIELDS = ['name', 'kind', 'urls', 'runtime', 'path', 'branch', 'deploy', 'notes']
 
 
 class Command(BaseCommand):
@@ -115,6 +115,7 @@ class Command(BaseCommand):
                 values['platform'] = (self.get(platforms, env['platform'], 'platform', where)
                                       if env.get('platform') else None)
                 values['checks_enabled'] = env.get('checks', True)
+                values['planned'] = env.get('planned', False)
                 values['position'] = i
                 self.save(Environment, {'project': project, 'name': env['name']}, values)
             projects[p['slug']] = project

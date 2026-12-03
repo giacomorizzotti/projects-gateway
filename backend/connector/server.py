@@ -29,7 +29,8 @@ from .auth import IntrospectionVerifier, resource_url
 
 INSTRUCTIONS = """\
 Projects Gateway: the catalog of the user's web projects. For each project: where it runs \
-(environments with their URLs, platform, path, runtime and deploy), its repositories, \
+(environments with their URLs, platform, path, runtime, branch and deploy; a planned one isn't \
+live yet), its repositories, \
 technologies and services, and how projects depend on each other (an app on its API or on \
 the login server; a site on a UI library through a CDN version, a symlink or a git clone). \
 The gateway health-checks every URL and shows what needs attention.

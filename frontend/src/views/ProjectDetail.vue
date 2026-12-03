@@ -127,7 +127,8 @@ function onChildSaved() {
                   <div class="flex justify-content-between align-items-start mb-1">
                     <div>
                       <span :class="[envClass(env.kind), 'XS me-05']">{{ env.kind === 'other' ? env.name : env.kind_label }}</span>
-                      <span v-if="!env.checks_enabled" class="danger-box XS me-05">no health checks</span>
+                      <span v-if="env.planned" class="dark-grey-box XS me-05">planned</span>
+                      <span v-else-if="!env.checks_enabled" class="danger-box XS me-05">no health checks</span>
                       <p v-if="env.kind !== 'other' && env.name !== env.kind_label" class="muted-text m-0 mt-025">{{ env.name }}</p>
                     </div>
                     <EditButton :label="`Edit ${env.name}`" class="ms-05" @click="open('environment', env)"/>
@@ -138,6 +139,7 @@ function onChildSaved() {
                     </template>
                   </p>
                   <p v-if="env.path" class=" lh-15"><code class="XS bk-bg">{{ env.path }}</code></p>
+                  <p v-if="env.branch" class="lh-15"><span class="grey-text XS">Branch:</span> <code class="XS bk-bg">{{ env.branch }}</code></p>
                   <p v-if="env.notes" class="dark-grey-bg p-1 lh-15">{{ env.notes }}</p>
                   <p v-if="env.platform_detail" class="m-0 mt-1 lh-15">
                     <span class="grey-text XS">Platform:</span><br/>

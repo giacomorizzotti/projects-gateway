@@ -164,7 +164,11 @@ class Environment(models.Model):
                                  related_name='environments')
     runtime = models.CharField(max_length=100, blank=True)
     path = models.CharField(max_length=255, blank=True)
+    # The git branch this copy runs from (main, develop…).
+    branch = models.CharField(max_length=100, blank=True)
     deploy = models.CharField(max_length=255, blank=True)
+    # Not live yet: shown as planned and never health-checked, whatever checks_enabled says.
+    planned = models.BooleanField(default=False)
     # Off for internal-only hosts that the gateway can't reach.
     checks_enabled = models.BooleanField(default=True)
     notes = models.TextField(blank=True)

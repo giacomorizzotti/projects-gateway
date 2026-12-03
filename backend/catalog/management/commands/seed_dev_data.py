@@ -100,7 +100,8 @@ class Command(BaseCommand):
 
     def checks(self, now):
         """A run that just finished: everything up for a week, but for a few."""
-        environments = Environment.objects.select_related('project', 'platform').filter(checks_enabled=True)
+        environments = Environment.objects.select_related('project', 'platform').filter(checks_enabled=True,
+                                                                                        planned=False)
         count = 0
         for env in environments:
             if env.project.status in (Project.Status.ARCHIVED, Project.Status.DISCONTINUED):

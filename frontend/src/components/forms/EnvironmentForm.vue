@@ -17,8 +17,8 @@ const props = defineProps({
 const emit = defineEmits(['close', 'saved'])
 
 const catalog = useCatalogStore()
-const form = useForm(['name', 'kind', 'platform', 'urls', 'path', 'runtime', 'deploy',
-  'checks_enabled', 'notes'])
+const form = useForm(['name', 'kind', 'platform', 'urls', 'path', 'runtime', 'branch', 'deploy',
+  'planned', 'checks_enabled', 'notes'])
 
 const data = reactive({})
 const kindLabel = kind => (kind && kind !== 'other' ? catalog.labels.environment_kinds?.[kind] ?? '' : '')
@@ -34,7 +34,9 @@ watch(() => props.visible, (visible) => {
     urls: listToLines(e?.urls),
     path: e?.path ?? '',
     runtime: e?.runtime ?? '',
+    branch: e?.branch ?? '',
     deploy: e?.deploy ?? '',
+    planned: e?.planned ?? false,
     checks_enabled: e?.checks_enabled ?? true,
     notes: e?.notes ?? '',
   })
@@ -109,7 +111,12 @@ const deleteMessage = computed(() =>
           <input id="ef-runtime" v-model="data.runtime" class="w-100">
         </Field>
       </Box>
-      <Box :size="100" class="py-0">
+      <Box :size="33" class="py-0">
+        <Field label="Branch" id="ef-branch" :error="form.errors.value.branch" help="The git branch it runs from.">
+          <input id="ef-branch" v-model="data.branch" class="w-100" placeholder="main, develop…">
+        </Field>
+      </Box>
+      <Box :size="66" class="py-0">
         <Field label="Deploy" id="ef-deploy" :error="form.errors.value.deploy" help="How it gets there: git pull, FTP, deploy script…">
           <input id="ef-deploy" v-model="data.deploy" class="w-100">
         </Field>
@@ -119,7 +126,12 @@ const deleteMessage = computed(() =>
           <textarea id="ef-notes" v-model="data.notes" class="w-100" rows="2"></textarea>
         </Field>
       </Box>
-      <Box :size="100" class="">
+      <Box :size="50" class="">
+        <Field :error="form.errors.value.planned" help="Not live yet: never health-checked until it goes live.">
+          <label class="S chip"><input type="checkbox" v-model="data.planned"> Planned</label>
+        </Field>
+      </Box>
+      <Box :size="50" class="">
         <Field :error="form.errors.value.checks_enabled" help="Off for hosts the gateway can’t reach (internal networks).">
           <label class="S chip"><input type="checkbox" v-model="data.checks_enabled"> Health checks on its URLs</label>
         </Field>

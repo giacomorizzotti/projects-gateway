@@ -22,6 +22,9 @@ class SeedTests(TestCase):
         self.assertTrue(Dependency.objects.filter(project=shop, depends_on__slug='shop-api').exists())
         # Hosts the gateway can't reach get no health checks.
         self.assertFalse(Environment.objects.get(project__slug='demo-ui', name='Local').checks_enabled)
+        self.assertEqual(Environment.objects.get(project__slug='rental-shop', name='TEST').branch, 'develop')
+        self.assertEqual(list(Environment.objects.filter(planned=True).values_list('project__slug', 'name')),
+                         [('shop-api', 'TEST')])
         self.assertEqual(Platform.objects.get(slug='home-server').dynamic_dns, 'home.example')
 
     def test_seed_records_how_a_dependency_is_included(self):
