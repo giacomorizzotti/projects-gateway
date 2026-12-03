@@ -12,6 +12,7 @@ import Status from '@/views/Status.vue'
 import Backups from '@/views/Backups.vue'
 import Domains from '@/views/Domains.vue'
 import Services from '@/views/Services.vue'
+import Standards from '@/views/Standards.vue'
 import Settings from '@/views/Settings.vue'
 import NotFound from '@/views/NotFound.vue'
 
@@ -27,13 +28,17 @@ const router = createRouter({
     { path: '/backups', name: 'backups', component: Backups },
     { path: '/domains', name: 'domains', component: Domains },
     { path: '/services', name: 'services', component: Services },
+    { path: '/standards', name: 'standards', component: Standards },
     { path: '/settings', name: 'settings', component: Settings },
     { path: '/login', name: 'login', component: LoginView, props: { redirectRouteName: 'dashboard' }, meta: { public: true } },
     { path: '/callback', name: 'callback', component: Callback, meta: { public: true } },
     { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFound },
   ],
   scrollBehavior(to, from, saved) {
-    return saved || { top: 0 }
+    if (saved) return saved
+    // A section of a page (/standards#security): the page scrolls to it once it has loaded it.
+    if (to.hash) return false
+    return { top: 0 }
   },
 })
 

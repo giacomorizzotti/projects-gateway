@@ -18,6 +18,7 @@ from django.utils.text import slugify
 
 from catalog.models import (Client, Dependency, Environment, Link, Platform, Project, Repository,
                             Service, Technology)
+from standards.models import Standard
 
 PLATFORM_FIELDS = ['name', 'kind', 'provider', 'location', 'public_ips', 'dynamic_dns', 'hostnames',
                    'os', 'notes', 'cleanup_notes']
@@ -145,9 +146,23 @@ class Command(BaseCommand):
                                   for slug in sv.get('projects', [])])
             services[sv['slug']] = service
 
+        # The coding standards: technologies and clients by name, the rest by slug.
+        standards = []
+        for i, st in enumerate(data.get('standards', []), 1):
+            where = f'standard {st["title"]}'
+            standard = self.save(Standard, {'slug': st.get('slug') or slugify(st['title'])}, {
+                'title': st['title'], 'summary': st['summary'], 'body': st['body'],
+                'for_every_project': st.get('for_every_project', True), 'position': i})
+            standard.technologies.set([self.get(techs, n, 'technology', where) for n in st.get('technologies', [])])
+            standard.clients.set([self.get(clients, n, 'client', where) for n in st.get('clients', [])])
+            standard.platforms.set([self.get(platforms, n, 'platform', where) for n in st.get('platforms', [])])
+            standard.services.set([self.get(services, n, 'service', where) for n in st.get('services', [])])
+            standard.projects.set([self.get(projects, n, 'project', where) for n in st.get('projects', [])])
+            standards.append(standard)
+
         return {
             'platforms': len(platforms), 'clients': len(clients), 'technologies': len(techs),
             'repositories': len(repos), 'projects': len(projects),
             'environments': Environment.objects.filter(project__in=projects.values()).count(),
-            'dependencies': dependency_count, 'services': len(services),
+            'dependencies': dependency_count, 'services': len(services), 'standards': len(standards),
         }

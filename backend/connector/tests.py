@@ -215,7 +215,7 @@ class ToolListTests(DemoCatalog):
             async with Client(self.server) as client:
                 return (await client.list_tools()).tools
         tools = async_to_sync(run)()
-        self.assertEqual(len(tools), 8)
+        self.assertEqual(len(tools), 9)
         for tool in tools:
             self.assertTrue(tool.title)
             self.assertTrue(tool.annotations.read_only_hint or tool.annotations.destructive_hint is not None, tool.name)
@@ -476,3 +476,46 @@ class CommandTests(TestCase):
     def test_refuses_to_start_half_configured(self):
         with self.assertRaisesMessage(CommandError, 'MCP_INTROSPECTION_CLIENT_SECRET'):
             call_command('mcp_serve')
+
+
+class StandardsToolTests(DemoCatalog):
+    def text(self, arguments=None):
+        result = self.call('get_standards', arguments)
+        self.assertFalse(result.is_error, result.content[0].text if result.content else '')
+        self.assertIsNone(result.structured_content)       # Markdown to read, not JSON
+        return result.content[0].text
+
+    def test_the_list_of_sections(self):
+        doc = self.text()
+        self.assertTrue(doc.startswith('# Coding standards\n\nThe user’s own rules for their projects, in 6 sections.'))
+        self.assertIn('- **Python and Django** (`python-and-django`): Settings, tests and migrations in the Django '
+                      'projects. _Only for projects with technologies Django, Python._', doc)
+
+    def test_the_sections_for_a_project(self):
+        doc = self.text({'project': 'Rental shop'})
+        self.assertTrue(doc.startswith('# Coding standards for Rental shop (rental-shop)\n\n5 of the 6 sections are for it.'))
+        for title in ('Read this first', 'Security', 'Python and Django', 'On the home server', 'Acme Rentals'):
+            self.assertIn(f'\n## {title}\n', doc)
+        self.assertNotIn('## WordPress sites', doc)
+        self.assertIn('WordPress sites (`wordpress-sites`)', doc)
+        self.assertEqual(self.ok('get_project', {'project': 'rental-shop'})['standards'],
+                         ['Read this first', 'Security', 'Python and Django', 'On the home server', 'Acme Rentals'])
+
+    def test_a_project_not_in_the_catalog_yet_by_its_technologies(self):
+        doc = self.text({'technologies': ['wordpress', 'Rust']})
+        self.assertTrue(doc.startswith('# Coding standards for a project using WordPress, Rust\n\n3 of the 6'))
+        self.assertIn('No section is about Rust: not in the catalog.', doc)
+        self.assertIn('## WordPress sites', doc)
+        self.assertFalse(Technology.objects.filter(name='Rust').exists())     # reading creates nothing
+
+    def test_one_section(self):
+        self.assertTrue(self.text({'section': 'SECURITY'}).startswith('## Security\n\n_For every project. Updated '))
+        self.assertIn('## Python and Django', self.text({'section': 'python-and-django'}))
+        self.refused('get_standards', {'section': 'secur'}, 'No section of the standards is named "secur"',
+                     'Did you mean "Security" (security)')
+        self.refused('get_standards', {'section': 'Payments'}, 'get_standards lists them')
+        self.refused('get_standards', {'section': 'security', 'project': 'rental-shop'}, 'Pass section alone')
+
+    def test_it_only_reads(self):
+        self.text({'project': 'rental-shop'})
+        self.assertFalse(CatalogChange.objects.exists())

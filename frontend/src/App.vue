@@ -46,6 +46,7 @@ const menuItems = computed(() => auth.isAuthenticated ? [
   { title: 'Domains', routeName: 'domains' },
   { title: 'Repositories', routeName: 'repositories' },
   { title: 'Services', routeName: 'services' },
+  { title: 'Standards', routeName: 'standards' },
   { title: 'Backups', routeName: 'backups' },
   { title: 'Settings', routeName: 'settings' },
 ] : [])

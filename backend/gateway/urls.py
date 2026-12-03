@@ -10,6 +10,7 @@ urlpatterns = [
     path('api/', include('monitoring.urls')),
     path('api/', include('backups.urls')),
     path('api/', include('domains.urls')),
+    path('api/', include('standards.urls')),
 ]
 
 if settings.DEBUG:

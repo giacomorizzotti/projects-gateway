@@ -16,6 +16,7 @@ from catalog.github import parse_remote
 from catalog.models import (Client, Platform, Project, ProjectGroup, Repository, RepositoryHosting, Service,
                             Technology)
 from catalog.serializers import ClientSerializer, RepositorySerializer, TechnologySerializer
+from standards.models import Standard
 
 MAX_SUGGESTIONS = 6
 
@@ -104,6 +105,16 @@ def client(value):
     serializer = ClientSerializer(data={'name': value.strip()})
     _check(serializer, 'client')
     return serializer.save()
+
+
+def standard(value):
+    return pick(Standard.objects.all(), value, 'section of the standards', listed_by='get_standards')
+
+
+def existing_technology(value):
+    """The technology by that name, or None: reading never creates one."""
+    text = _fold(value)
+    return next((row for row in Technology.objects.all() if _fold(row.name) == text), None)
 
 
 def technology(value):

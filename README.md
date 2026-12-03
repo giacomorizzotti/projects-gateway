@@ -17,6 +17,10 @@ It's made for one person or a small studio with dozens of sites spread over a ho
 
 The dashboard shows a card per project: search by name, client, URL, technology or path, filter by platform, or switch to a tree by dependency, platform, group or client.
 
+### Coding standards
+
+How code is written, secured, tested, documented and deployed in your projects, in Markdown sections on the Standards page. A section is for every project, or only for the projects with what it links: a technology, a service, a platform one of its environments runs on, a client, or the project itself. Each project's page lists the sections it gets. Claude reads them through the connector before working on a project; only the web app changes them. Text that looks like a secret (a private key, a GitHub, Slack, AWS or Telegram token, an API key, a JWT) is refused.
+
 ### Live status
 
 - **Health checks**: every public URL, every 15 minutes. A failed request is retried twice. If it still fails, the URL is only marked *failing* and nothing is sent. Five minutes later it's checked again, together with up to three sites that are up on other platforms. It goes *down*, dated from the first failure, only if it fails again while one of those answers. If none answers, the trouble is the gateway's own connection, so nothing is decided. This keeps short DNS or network drops from turning into alerts.
@@ -44,7 +48,7 @@ A planner in the gateway, and an agent on each server.
 
 An optional remote MCP server at `/mcp`. Add it once to Claude as a custom connector, and every Claude session on that account can read the catalog and keep it up to date (Claude Code included):
 
-- **Reads:** the catalog's vocabulary with every project on one line (`get_catalog`), which project a name, URL, domain, repository or folder belongs to (`search`), and everything about one project, with its live status and what needs attention (`get_project`).
+- **Reads:** the catalog's vocabulary with every project on one line (`get_catalog`), which project a name, URL, domain, repository or folder belongs to (`search`), everything about one project, with its live status and what needs attention (`get_project`), and the coding standards for a project, as Markdown (`get_standards`). The standards are read-only here: they're instructions to every Claude session, so no session can rewrite what the next one is told.
 - **Writes:** `create_project`, `update_project`, `update_repository`, `set_environment` and `set_dependency`.
   - They go through the same validation as the web forms.
   - They name things by slug or name, never by id, so the approval Claude asks for reads "Rental shop", not "project 12".
@@ -228,6 +232,7 @@ backend/
   monitoring/   health checks, the host scan's reader, "needs attention", notifications
   domains/      domains and registry lookups
   backups/      the backup planner and the agents' API
+  standards/    the coding standards: sections, which projects each is for, the text Claude reads
   connector/    the Claude connector: a remote MCP server over the catalog (mcp_serve)
 frontend/       the Vue app: views, forms, stores
 deploy/         scan_local.py and backup_agent.py (run on the host), an nginx example

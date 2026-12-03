@@ -50,6 +50,11 @@ and after.
 
 Never write secrets into it (passwords, keys, tokens, .env values): say where they live \
 instead.
+
+The user's coding standards are here too: how they want code written, secured, tested, \
+documented and deployed. Before you write, change or review code in one of the user's \
+projects, call get_standards with the project (or with its technologies, for a project not in \
+the catalog yet) and follow them. Only the user changes them, in the web app.
 """
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
@@ -61,6 +66,7 @@ TOOLS = [
     (tools.get_catalog, 'Get catalog', READ_ONLY),
     (tools.search, 'Search', READ_ONLY),
     (tools.get_project, 'Get project', READ_ONLY),
+    (tools.get_standards, 'Get coding standards', READ_ONLY),
     (tools.create_project, 'Create project', CREATE),
     (tools.update_project, 'Update project', UPDATE),
     (tools.update_repository, 'Update repository', UPDATE),

@@ -157,3 +157,57 @@ services:
   - {slug: pay-demo, name: Pay Demo, kind: Payments, url: 'https://pay.example/', account: Acme Rentals (live and sandbox), projects: [rental-shop], notes: "Webhooks go to the API.\nSandbox keys only in TEST."}
   - {slug: mailer-smtp, name: Mailer SMTP, kind: Email, url: 'https://mailer.example/', account: no-reply@acme.example, projects: [rental-shop, status-board]}
   - {slug: cookie-banner, name: Cookie Banner Co, kind: GDPR and cookies, url: 'https://cookies.example/', account: Northwind Bakery, projects: [northwind-site]}
+
+# The coding standards: Markdown sections, each for every project or only for the projects with
+# what it links (technologies and clients by name; platforms, services and projects by slug).
+standards:
+  - title: Read this first
+    summary: How these standards work, and what wins when a project says otherwise.
+    body: |
+      - These are the team's rules for every project. A project's own `CLAUDE.md` adds to them; where it says something more specific, it wins.
+      - A security rule is never relaxed by a project's notes: if one seems to be, ask.
+      - Ask before anything hard to undo: deleting data, rewriting history, deploying.
+  - title: Security
+    summary: Secrets, dev servers, logins and what reaches the browser.
+    body: |
+      ### Secrets
+      - Secrets live in `.env` (mode 600, never committed). Never print them, never paste them in chat.
+      - In the catalog and in notes, say where a secret lives, never what it is.
+
+      ### Servers
+      - A dev server listens on 127.0.0.1 only. Never `vite --host`.
+      - Containers publish their ports on 127.0.0.1, behind the host's reverse proxy.
+  - title: Python and Django
+    summary: Settings, tests and migrations in the Django projects.
+    for_every_project: false
+    technologies: [Django, Python]
+    body: |
+      - Settings come from `.env`; `DEBUG` is off unless the environment says so.
+      - Run the test suite before saying a change is done.
+      - One migration per change, committed with the code.
+
+      ```python
+      # Comments say why, not what.
+      ```
+  - title: WordPress sites
+    summary: Themes, plugins and escaping in the WordPress sites.
+    for_every_project: false
+    technologies: [WordPress, PHP]
+    body: |
+      - Escape everything printed: `esc_html`, `esc_attr`, `esc_url`.
+      - Every form and action checks a nonce and the user's capability.
+  - title: On the home server
+    summary: What's different for the projects with an environment on the home server.
+    for_every_project: false
+    platforms: [home-server]
+    body: |
+      - Deploys there are by hand: give the exact commands.
+      - The backups run from the backup agent: a new database needs a job.
+  - title: Acme Rentals
+    summary: The client's own rules, for their projects.
+    for_every_project: false
+    clients: [Acme Rentals]
+    services: [pay-demo]
+    body: |
+      - Their interface text is in English and Spanish.
+      - Payments only through Pay Demo; its sandbox keys only in TEST.

@@ -1,4 +1,4 @@
-"""The connector's tools: three reads and five writes over the catalog.
+"""The connector's tools: four reads and five writes over the catalog and the coding standards.
 
 Plain synchronous functions on the ORM (server.py runs them in Django's thread). Every argument
 names things by slug or name (names.py), and nothing a tool returns carries a database id:
@@ -20,6 +20,7 @@ from django.db import transaction
 from django.db.models import Prefetch
 from django.utils import timezone
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import TextContent
 from pydantic import Field
 
 from catalog.models import (CatalogChange, Client, Dependency, Environment, Platform, PlatformKind, Project,
@@ -29,6 +30,8 @@ from catalog.serializers import (DependencySerializer, EnvironmentSerializer, Pr
 from domains.models import Domain
 from monitoring import attention
 from monitoring.models import UrlCheck
+from standards import text as standards_text
+from standards.models import ProjectFacts, sections_for
 from . import names
 
 RECENT_CHANGES = 5
@@ -165,7 +168,8 @@ def get_project(project: ProjectName) -> dict[str, Any]:
     """Everything about one project: its environments (URLs, platform, path, runtime, deploy,
     and each URL's live status), repositories, technologies, what it depends on and how it
     includes it (via, version, reference), what depends on it, services, links, domains, what
-    needs attention and its latest changes."""
+    needs attention, its latest changes, and the titles of the coding standards for it
+    (get_standards has their text)."""
     p = names.project(project)
     p = (Project.objects.select_related('client')
          .prefetch_related('technologies', 'repositories', 'services', 'links', 'domains',
@@ -226,7 +230,40 @@ def get_project(project: ProjectName) -> dict[str, Any]:
         'needs_attention': [_compact({'severity': i['severity'], 'title': i['title'], 'detail': i['detail']})
                             for i in attention.items() if (i['project'] or {}).get('slug') == p.slug],
         'recent_changes': [change_line(c) for c in p.changes.all()[:RECENT_CHANGES]],
+        'standards': [st.title for st in sections_for(ProjectFacts(p))[0]],
     })
+
+
+def get_standards(
+    project: Annotated[str | None, Field(description=(
+        'A project’s slug or name: the sections for it (search finds the project of a folder or URL).'))] = None,
+    technologies: Annotated[Names, Field(description=(
+        'For a project not in the catalog yet: the technologies it uses (Django, Vue, WordPress…).'))] = None,
+    section: Annotated[str | None, Field(description='One section’s slug or title, alone: that section in full.')] = None,
+) -> TextContent:
+    """The user's coding standards: how they want code written, secured, tested, documented
+    and deployed in their projects. Before you write, change or review code in one of them,
+    read the sections for it and follow them. With no argument: the list of sections. The
+    answer is Markdown. Only the user changes the standards, in the web app."""
+    if section is not None:
+        if project or technologies:
+            raise ToolError('Pass section alone: it reads one section, whatever the project.')
+        return _markdown(standards_text.section(names.standard(section)))
+    if project is None and not technologies:
+        return _markdown(standards_text.index())
+    known, unknown = [], []
+    for value in technologies or ():
+        found = names.existing_technology(value)
+        if found is not None:
+            known.append(found)
+        elif value.strip():
+            unknown.append(value.strip())
+    p = names.project(project) if project else None
+    return _markdown(standards_text.for_project(p, known, unknown))
+
+
+def _markdown(text):
+    return TextContent(type='text', text=text)
 
 
 def change_line(change):

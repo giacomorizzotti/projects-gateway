@@ -51,12 +51,24 @@ async function fetchChanges(slug = props.slug) {
   }
 }
 
+// The sections of the coding standards it gets: what Claude reads before working on it.
+const standards = ref([])
+async function fetchStandards(slug = props.slug) {
+  try {
+    standards.value = await api(`standards/?project=${encodeURIComponent(slug)}`)
+  } catch {
+    standards.value = []
+  }
+}
+
 watch(() => props.slug, (slug) => {
   project.value = null
   error.value = ''
   changes.value = []
+  standards.value = []
   fetchProject(slug)
   fetchChanges(slug)
+  fetchStandards(slug)
 }, { immediate: true })
 
 // "Used by", grouped by how they include this project (all the CDN @main ones together…).
@@ -75,7 +87,10 @@ const itemFor = type => (isOpen(type) ? editing.value.item : null)
 function onProjectSaved(saved) {
   close()
   if (saved.slug !== props.slug) router.replace({ name: 'project', params: { slug: saved.slug } })
-  else fetchProject()
+  else {
+    fetchProject()
+    fetchStandards()
+  }
 }
 
 function onProjectDeleted() {
@@ -86,6 +101,7 @@ function onProjectDeleted() {
 function onChildSaved() {
   close()
   fetchProject()
+  fetchStandards()      // an environment's platform may change which sections it gets
 }
 </script>
 
@@ -268,6 +284,17 @@ function onChildSaved() {
             <p v-else>
               <span v-for="t in project.technology_names" :key="t" class="technology-box S me-05">{{ t }}</span>
             </p>
+          </Box>
+
+          <Box :size="33">
+            <h3 class=""><RouterLink :to="{ name: 'standards' }" class="white-text underline">Standards</RouterLink></h3>
+            <p v-if="!standards.length" class="muted-text">None for it.</p>
+            <ul v-else class="env-list">
+              <li v-for="s in standards" :key="s.id">
+                <RouterLink :to="{ name: 'standards', hash: `#${s.slug}` }">{{ s.title }}</RouterLink>
+              </li>
+            </ul>
+            <p class="XS grey-text">What Claude reads before working on it.</p>
           </Box>
 
           <Box :size="100" v-if="changes.length" class="wrap-anywhere">
