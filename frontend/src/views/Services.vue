@@ -13,10 +13,13 @@ import EditButton from '@/components/EditButton.vue'
 import ServiceForm from '@/components/forms/ServiceForm.vue'
 import { useCatalogStore } from '@/stores/catalog'
 import CatalogCounts from '@/components/CatalogCounts.vue'
+import { useScrollToHash } from '@/composables/useScrollToHash'
 import { hostOf } from '@/utils/format'
 
 const catalog = useCatalogStore()
 onMounted(() => catalog.load())
+// /services#pay-demo (from the search) opens at that service.
+useScrollToHash(slug => `service-${slug}`, () => !!catalog.choices)
 
 const groups = computed(() => {
   const byKind = {}
@@ -69,7 +72,7 @@ const editing = ref(null)
             <h3 class="p light m-0 grey-text">{{ g.kind }} <span class="flag border-0 service-text">{{ g.services.length }}</span></h3>
           </Box>
           <Box v-for="s in g.services" :key="s.id" :size="33" padding="0">
-            <div class="service-card p-15 service-border wrap-anywhere fb-bg" style="border-top: 3px solid;">
+            <div :id="`service-${s.slug}`" class="service-card p-15 service-border wrap-anywhere fb-bg" style="border-top: 3px solid;">
               <div class="flex justify-content-between align-items-start">
                 <h4 class="m-0 service-text">
                   <Cloud width="0.9em" height="0.9em" aria-hidden="true" style="vertical-align: -0.1em" class="me-1 service-text"/>

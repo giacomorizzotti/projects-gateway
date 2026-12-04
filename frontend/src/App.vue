@@ -1,7 +1,7 @@
 <script setup>
-import { computed, onMounted, onUnmounted, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
-import { IconoirProvider } from '@iconoir/vue'
+import { IconoirProvider, Search } from '@iconoir/vue'
 import Header from '@/mini/components/Header.vue'
 import HeaderMenu from '@/mini/components/HeaderMenu.vue'
 import Container from '@/mini/components/Container.vue'
@@ -20,6 +20,8 @@ import { useStatusStore } from '@/stores/status'
 import StatusBox from '@/components/StatusBox.vue'
 import { useDashboardFilters } from '@/composables/useDashboardFilters'
 import { useScrollState } from '@/mini/composables/useScrollState'
+import { shortcutLabel } from '@/mini/composables/useShortcut'
+import SearchPalette from '@/components/SearchPalette.vue'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -67,6 +69,10 @@ onMounted(() => {
 })
 onUnmounted(() => clearInterval(statusTimer))
 
+// Ctrl+K anywhere (SearchPalette), or the header's button.
+const searchPalette = ref(null)
+const searchShortcut = shortcutLabel('k')
+
 function logout() {
   auth.logout()
   router.push({ name: 'login' })
@@ -87,6 +93,14 @@ function logout() {
                 <img src="/favicon.svg" class="header-logo me-1" alt="" width="40" height="40"/>
                 <h3 class="site-title m-0 p">Projects Gateway</h3>
               </RouterLink>
+            </Box>
+            <Box v-if="auth.isAuthenticated" class="p-0">
+              <button type="button" class="header-search m-0 flex align-items-center gap-05" :title="`Search everything (${searchShortcut})`"
+                      aria-label="Search everything" @click="searchPalette?.open()">
+                <Search width="18" height="18" aria-hidden="true"/>
+                <span class="S md-up">Search</span>
+                <kbd class="XS lg-up">{{ searchShortcut }}</kbd>
+              </button>
             </Box>
             <HeaderMenu invert/>
           </Boxes>
@@ -112,5 +126,6 @@ function logout() {
         </Menu>
       </Aside>
     </Sheet>
+    <SearchPalette ref="searchPalette"/>
   </IconoirProvider>
 </template>

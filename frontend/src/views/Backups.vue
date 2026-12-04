@@ -2,6 +2,7 @@
 // The backup planner: every job (what, when, where to), its last run and its copies, the
 // agents that run them and the targets' free space. Re-read every minute while open.
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useScrollToHash } from '@/composables/useScrollToHash'
 import { Server } from '@iconoir/vue'
 import Container from '@/mini/components/Container.vue'
 import Boxes from '@/mini/components/Boxes.vue'
@@ -31,6 +32,9 @@ async function load() {
 }
 
 let timer = null
+// /backups#job-slug (from the search) opens at that job.
+useScrollToHash(slug => `backup-${slug}`, () => !!data.value)
+
 onMounted(() => {
   catalog.load()
   load()
@@ -137,7 +141,7 @@ function saved() {
               <tr><th>Job</th><th>When</th><th>Last run</th><th>Copies</th><th></th></tr>
             </thead>
             <tbody>
-              <tr v-for="job in g.jobs" :key="job.id" :class="jobBorder(job)" style="border-left: 2px solid;">
+              <tr v-for="job in g.jobs" :key="job.id" :id="`backup-${job.slug}`" :class="jobBorder(job)" style="border-left: 2px solid;">
                 <td class="ps-1">
                   <strong>{{ job.name }}</strong>
                   <RouterLink v-if="job.project_detail" :to="{ name: 'project', params: { slug: job.project_detail.slug } }" class="ms-05">

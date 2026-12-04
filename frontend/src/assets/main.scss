@@ -226,3 +226,33 @@ label.chip {
 .gh-avatar {
     border-radius: 50%;
 }
+
+// The item a link pointed at (useScrollToHash), for a moment. Clear of the fixed header.
+[id] {
+    scroll-margin-top: 100px;
+}
+.is-target {
+    outline: 2px solid var(--white);
+    outline-offset: 4px;
+    transition: outline-color 0.3s;
+}
+
+// The header's search button (App.vue): a quiet field-like pill, in the header's own text colour.
+.header-search {
+    background: transparent;
+    color: inherit;
+    border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
+    border-radius: 999px;
+    padding: 0.35rem 0.9rem;
+    cursor: pointer;
+    box-shadow: none;
+
+    &:hover, &:focus-visible {
+        border-color: currentColor;
+    }
+
+    kbd {
+        font-family: inherit;
+        opacity: 0.7;
+    }
+}

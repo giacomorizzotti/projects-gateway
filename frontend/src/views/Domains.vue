@@ -2,6 +2,7 @@
 // The domains I own: expiry, registrar, DNS, and the projects and sites using each. Below,
 // the names found in the catalog's URLs that aren't tracked yet: "+ Track" the ones that are mine.
 import { computed, onMounted, ref } from 'vue'
+import { useScrollToHash } from '@/composables/useScrollToHash'
 import { Globe } from '@iconoir/vue'
 import Container from '@/mini/components/Container.vue'
 import Boxes from '@/mini/components/Boxes.vue'
@@ -18,6 +19,8 @@ import { expiryBorder, expiryClass, expiryBackground } from '@/utils/domains'
 import { timeAgo } from '@/utils/status'
 
 const catalog = useCatalogStore()
+// /domains#example.com (from the search) opens at that domain.
+useScrollToHash(name => `domain-${name}`, () => !!catalog.choices)
 const suggestions = ref([])
 async function loadSuggestions() {
   suggestions.value = await api('domains/suggestions/').catch(() => [])
@@ -76,7 +79,7 @@ function saved() {
             <tr><th class="grey-text dark-grey-border">Domain</th><th class="grey-text dark-grey-border">Expires</th><th class="grey-text dark-grey-border">Registrar&nbsp;&nbsp;·&nbsp;&nbsp;DNS</th><th class="grey-text dark-grey-border">Used by</th><th class="dark-grey-border"></th></tr>
           </thead>
           <tbody>
-            <tr v-for="d in domains" :key="d.id">
+            <tr v-for="d in domains" :key="d.id" :id="`domain-${d.name}`">
               <td class="dark-grey-border">
                 <strong class="white-text p">
                   <Globe width="0.9em" height="0.9em" aria-hidden="true" style="vertical-align: -0.1em" class="me-05" :class="expiryClass(d)"/>{{ d.name }}

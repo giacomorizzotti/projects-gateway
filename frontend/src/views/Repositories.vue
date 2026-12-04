@@ -1,5 +1,7 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { useScrollToHash } from '@/composables/useScrollToHash'
 import { Folder, Repository } from '@iconoir/vue'
 import Container from '@/mini/components/Container.vue'
 import Boxes from '@/mini/components/Boxes.vue'
@@ -51,6 +53,14 @@ function showAttention() {
 
 const hostings = computed(() => catalog.choices?.repository_hostings || [])
 
+// /repositories#slug (from the search) opens at that repository, clearing filters that hide it.
+const route = useRoute()
+watch([() => route.hash, () => catalog.repositories.length], () => {
+  const slug = decodeURIComponent(route.hash.slice(1))
+  if (slug && catalog.repositories.some(r => r.slug === slug) && !repos.value.some(r => r.slug === slug)) clearFilters()
+}, { immediate: true })
+useScrollToHash(slug => `repository-${slug}`, () => !!catalog.choices)
+
 // The repository being edited: null = closed, {} = a new one.
 const editing = ref(null)
 </script>
@@ -98,7 +108,7 @@ const editing = ref(null)
       <Box :size="100">
         <Boxes gap="2">
           <Box v-for="r in repos" :key="r.slug" :size="33" padding="0">
-            <div class="repository-card p-15 repository-border wrap-anywhere fb-bg" style="border-top: 3px solid;">
+            <div :id="`repository-${r.slug}`" class="repository-card p-15 repository-border wrap-anywhere fb-bg" style="border-top: 3px solid;">
               <div class="flex justify-content-between align-items-start g-0 mb-1">
                 <h4 class="m-0 repository-text">
                   <Repository width="0.9em" height="0.9em" aria-hidden="true" style="vertical-align: -0.1em" class="repository-text me-05"/>{{ r.name }}

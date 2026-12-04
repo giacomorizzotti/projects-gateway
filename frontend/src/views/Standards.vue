@@ -2,8 +2,7 @@
 // The coding standards: how code is written, secured, tested, documented and deployed in the
 // projects. Claude sessions read them through the connector (get_standards): the sections for
 // every project, plus those whose links match the project. They're only edited here.
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onMounted, ref } from 'vue'
 import { NavArrowDown, NavArrowUp } from '@iconoir/vue'
 import Container from '@/mini/components/Container.vue'
 import Boxes from '@/mini/components/Boxes.vue'
@@ -15,10 +14,10 @@ import EditButton from '@/components/EditButton.vue'
 import StandardForm from '@/components/forms/StandardForm.vue'
 import { api } from '@/api'
 import { useCatalogStore } from '@/stores/catalog'
+import { useScrollToHash } from '@/composables/useScrollToHash'
 import { formatDate } from '@/utils/format'
 
 const catalog = useCatalogStore()
-const route = useRoute()
 
 const sections = ref([])
 const loading = ref(true)
@@ -35,22 +34,13 @@ async function load() {
   }
 }
 
-// A link from a project page (/standards#security) opens at that section, once it's there.
+// A link from a project page or the search (/standards#security) opens at that section.
 const anchorId = slug => `standard-${slug}`
-async function scrollToHash() {
-  const slug = route.hash.slice(1)
-  if (!slug) return
-  await nextTick()
-  const section = document.getElementById(anchorId(slug))
-  if (section) section.scrollIntoView({ block: 'start' })
-  else window.scrollTo({ top: 0 })
-}
-watch(() => route.hash, scrollToHash)
+useScrollToHash(anchorId, () => !loading.value)
 
-onMounted(async () => {
+onMounted(() => {
   catalog.load()
-  await load()
-  scrollToHash()
+  load()
 })
 
 // What each section links, by name, with the page to go to where there is one.
@@ -159,7 +149,7 @@ async function onSaved() {
       </Box>
 
       <Box v-for="s in (loading || error ? [] : sections)" :key="s.id" :size="100" class="wrap-anywhere">
-        <div :id="anchorId(s.slug)" class="fb-bg p-2" style="scroll-margin-top: 100px;">
+        <div :id="anchorId(s.slug)" class="fb-bg p-2">
           <div class="flex justify-content-between align-items-start">
             <h2 class="m-0">{{ s.title }}</h2>
             <EditButton :label="`Edit ${s.title}`" class="ms-05" @click="editing = { standard: s }"/>

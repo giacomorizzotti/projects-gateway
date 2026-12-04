@@ -60,6 +60,7 @@ An optional remote MCP server at `/mcp`. Add it once to Claude as a custom conne
 ### Also
 
 - **Settings**: project groups (order, hidden from the dashboard), technology categories, clients, technologies, platform kinds (and whether a kind's servers renew their own certificates) and repository hostings. Each can be renamed, and deleted once nothing uses it.
+- **Search everything** with Ctrl+K (⌘K on a Mac) or the header's button: projects, environments (by URL, path or branch), platforms (by address or hostname), repositories (by remote or path), services, domains, technologies, clients, the standards' text, backup jobs, what needs attention and the pages. Every word typed must match, accents don't count, and Enter opens the best match.
 - **Installable as an app** (a PWA manifest). There's no service worker, because nothing is useful offline behind a login.
 
 ## Design choices
