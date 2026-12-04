@@ -266,7 +266,7 @@ class ReadTests(DemoCatalog):
                             for i in data['needs_attention']))
         self.assertIn({'project': 'Shop API (shop-api)', 'kind': 'backend', 'via': 'api'}, data['depends_on'])
         self.assertEqual(prod['branch'], 'main')
-        self.assertNotIn('planned', prod)
+        self.assertIs(prod['planned'], False)            # always there: a missing key isn't "live"
         api_test = next(e for e in self.ok('get_project', {'project': 'shop-api'})['environments'] if e['name'] == 'TEST')
         self.assertEqual((api_test['planned'], api_test['health_checks']), (True, 'off (planned)'))
 

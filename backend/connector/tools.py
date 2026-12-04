@@ -201,7 +201,7 @@ def get_project(project: ProjectName) -> dict[str, Any]:
         'notes_format': 'markdown' if p.notes_markdown else 'plain',
         'technologies': sorted(t.name for t in p.technologies.all()),
         'environments': [_compact({
-            'name': e.name, 'kind': e.kind, 'planned': e.planned or None, 'urls': e.urls,
+            'name': e.name, 'kind': e.kind, 'planned': e.planned, 'urls': e.urls,
             'platform': e.platform.name if e.platform else None,
             'runtime': e.runtime, 'path': e.path, 'branch': e.branch, 'deploy': e.deploy,
             'health_checks': 'off (planned)' if e.planned else 'on' if e.checks_enabled else 'off',
