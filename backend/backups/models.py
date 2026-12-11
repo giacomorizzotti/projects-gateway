@@ -76,7 +76,8 @@ class BackupJob(models.Model):
                                     related_name='backup_jobs')
     platform = models.ForeignKey(Platform, on_delete=models.CASCADE, related_name='backup_jobs')
     kind = models.CharField(max_length=10, choices=Kind.choices)
-    # files / sqlite: an absolute path. mysql: the database name.
+    # files / sqlite: an absolute path. mysql: the database name. newest: a folder and which of
+    # its files count (/backup/shop/*.sql.gz).
     source = models.CharField(max_length=500)
     # mysql: the option file's name in the agent's credentials folder (e.g. shop.cnf).
     credentials = models.CharField(max_length=100, blank=True)

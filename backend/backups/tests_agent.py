@@ -30,24 +30,34 @@ class Folder(TestCase):
 
 
 class NewestFileTests(Folder):
-    def test_the_newest_finished_file_only(self):
+    def test_the_newest_finished_file_of_its_kind_only(self):
         self.file('shop_2026-12-10.sql.gz', 2 * 86400)
         expected = self.file('shop_2026-12-11.sql.gz', 3600)
+        self.file('backup.log', 3000)                             # the dump script's log, written after the dump
         self.file('shop_2026-12-12.sql.gz', 60)                   # still being written, maybe
         self.file('shop_2026-12-12.sql.gz.part', 3600 - 1)
-        self.file('.hidden', 1800)
-        (self.dir / 'link').symlink_to('/etc/hostname')
-        self.assertEqual(agent.pick_newest(self.dir, 36), expected)
+        self.file('.hidden.sql.gz', 1800)
+        (self.dir / 'link.sql.gz').symlink_to('/etc/hostname')
+        self.assertEqual(agent.pick_newest(self.dir, '*.sql.gz', 36), expected)
         self.assertEqual(agent.file_suffix(expected), '.sql.gz')
 
     def test_too_old_means_the_dumps_have_stopped(self):
         self.file('shop_2026-12-01.sql.gz', 10 * 86400)
+        self.file('backup.log', 3600)                             # a log still written doesn't count
         with self.assertRaisesRegex(agent.JobError, 'still running'):
-            agent.pick_newest(self.dir, 36)
+            agent.pick_newest(self.dir, '*.sql.gz', 36)
         empty = self.dir / 'empty'
         empty.mkdir()
-        with self.assertRaisesRegex(agent.JobError, 'no finished file'):
-            agent.pick_newest(empty, 36)
+        with self.assertRaisesRegex(agent.JobError, 'no finished file matching'):
+            agent.pick_newest(empty, '*.sql.gz', 36)
+
+    def test_the_source_names_which_files_count(self):
+        self.assertEqual(agent.split_newest('/backup/shop/*.sql.gz'), ('/backup/shop', '*.sql.gz'))
+        self.assertEqual(agent.split_newest('/backup/shop/shop_????-??-??.dump'), ('/backup/shop', 'shop_????-??-??.dump'))
+        for bad in ('/backup/shop', '/backup/shop/', '/*.sql.gz', '/backup/*/x.sql.gz', '/backup/shop/[ab].sql',
+                    '/backup/shop/-*.sql', 'backup/*.gz'):
+            with self.assertRaises(agent.JobError, msg=bad):
+                agent.split_newest(bad)
 
 
 class UploadTests(Folder):
@@ -60,7 +70,7 @@ class UploadTests(Folder):
                     'target_roots': [self.dir.resolve()], 'credentials_dir': str(self.dir), 'work_dir': str(self.dir),
                     'upload_recipients': [RECIPIENT]}
         self.targets = {7: {'id': 7, 'name': 'offsite', 'stored_by': 'gateway'}}
-        self.job = {'id': 1, 'slug': 'shop-db', 'kind': 'newest', 'source': str(self.source), 'credentials': '',
+        self.job = {'id': 1, 'slug': 'shop-db', 'kind': 'newest', 'source': f'{self.source}/*.sql.gz', 'credentials': '',
                     'excludes': [], 'folder': 'shop', 'prefix': 'shop', 'targets': [7], 'max_age_hours': 36,
                     'uploads': [{'target': 7, 'ticket': 'one-time'}]}
 

@@ -12,7 +12,8 @@ targets, keep only the newest N where a target says so, report every run, then r
 free space and what each job keeps where.
 
 What the gateway can't make it do: it runs only these kinds (a MySQL dump through an
-option file, a folder zip, a SQLite copy, the newest file a cron job left in a folder), and
+option file, a folder zip, a SQLite copy, the newest file of a kind a cron job left in a
+folder, e.g. /backup/shop/*.sql.gz), and
 only on paths under the roots allowed in its own config file on this server. Every value
 from the gateway is checked here again. Standard library only, plus the zip, mysqldump and
 age commands where a job needs them.
@@ -47,7 +48,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = '1.2'
+VERSION = '1.3'
 DEFAULT_CONFIG = Path('/home/backups/agent.json')
 NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
 DATABASE = re.compile(r'^[A-Za-z0-9_$][A-Za-z0-9_$-]*$')
@@ -55,6 +56,9 @@ DATABASE = re.compile(r'^[A-Za-z0-9_$][A-Za-z0-9_$-]*$')
 SUFFIX = {'mysql': '_DB_BK_{}.sql.gz', 'files': '_BK_{}.zip', 'sqlite': '_DB_BK_{}.sqlite3.gz', 'newest': '_FILE_BK_{}'}
 EXTENSION = {'mysql': '.sql.gz', 'files': '.zip', 'sqlite': '.sqlite3.gz'}
 SOURCE_SUFFIX = re.compile(r'^(\.[A-Za-z0-9]{1,10}){1,4}$')
+# A newest-file job names which files count (*.sql.gz): a dump folder also holds the dump
+# script's log, written after the dump, so "the newest file" alone would be the log.
+NEWEST_PATTERN = re.compile(r'^(?!-)[A-Za-z0-9._-]*[*?][A-Za-z0-9._*?-]*$')
 BECH32 = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l'
 AGE_RECIPIENTS = (re.compile(rf'^age1[{BECH32}]{{58}}$'),                 # X25519
                   re.compile(rf'^age1pq1[{BECH32}]{{1000,4000}}$'))       # post-quantum hybrid (age 1.3+)
@@ -167,6 +171,15 @@ def upload_recipients(cfg):
     return recipients
 
 
+def split_newest(source):
+    """A newest-file job's source as (folder, pattern): /backup/shop/*.sql.gz → (/backup/shop, *.sql.gz)."""
+    folder, _, pattern = source.rpartition('/')
+    if not folder.startswith('/') or any(c in folder for c in '*?[') or not NEWEST_PATTERN.match(pattern):
+        raise JobError(f'source "{source}": a newest-file job names its folder and which files count, '
+                       'e.g. /backup/shop/*.sql.gz')
+    return folder, pattern
+
+
 def check_job(job, cfg):
     if job['kind'] not in SUFFIX:
         raise JobError(f'unknown kind "{job["kind"]}"')
@@ -181,9 +194,10 @@ def check_job(job, cfg):
         if not cnf.is_file():
             raise JobError(f'no option file {cnf}')
         return cnf
-    source = under(job['source'], cfg['source_roots'])
+    path = split_newest(job['source'])[0] if job['kind'] == 'newest' else job['source']
+    source = under(path, cfg['source_roots'])
     if source is None:
-        raise JobError(f'{job["source"]} is outside this agent\'s source_roots')
+        raise JobError(f'{path} is outside this agent\'s source_roots')
     if job['kind'] in ('files', 'newest') and not source.is_dir():
         raise JobError(f'source folder {source} does not exist')
     if job['kind'] == 'sqlite' and not source.is_file():
@@ -250,19 +264,22 @@ def make_sqlite(source, tmp):
             shutil.copyfileobj(f, out)
 
 
-def pick_newest(folder, max_age_hours=None, now=None):
-    """The newest finished file directly in `folder`: not a symlink, not hidden, not a part
-    file, unchanged for SETTLE seconds. Too old means whatever makes them has stopped."""
+def pick_newest(folder, pattern, max_age_hours=None, now=None):
+    """The newest finished file directly in `folder` whose name matches `pattern`: not a
+    symlink, not hidden, not a part file, unchanged for SETTLE seconds. Too old means whatever
+    makes them has stopped."""
     now = now or time.time()
     files = []
     for p in folder.iterdir():
         if p.is_symlink() or not p.is_file() or p.name.startswith('.') or p.name.endswith(('.part', '.tmp')):
             continue
+        if not fnmatch.fnmatchcase(p.name, pattern):
+            continue
         mtime = p.stat().st_mtime
         if now - mtime >= SETTLE:
             files.append((mtime, p))
     if not files:
-        raise JobError(f'no finished file in {folder}')
+        raise JobError(f'no finished file matching {pattern} in {folder}')
     mtime, newest = max(files)
     if max_age_hours and now - mtime > max_age_hours * 3600:
         raise JobError(f'the newest file in {folder}, {newest.name}, is from '
@@ -355,7 +372,7 @@ def run_job(job, targets, cfg, log):
             upload_recipients(cfg)          # before making anything: never an unencrypted upload
         stamp = datetime.now().strftime('%Y%m%d%H%M%S')
         if job['kind'] == 'newest':
-            picked = pick_newest(source, job.get('max_age_hours'))
+            picked = pick_newest(source, split_newest(job['source'])[1], job.get('max_age_hours'))
             extension = file_suffix(picked)
         else:
             picked, extension = None, EXTENSION[job['kind']]
@@ -517,12 +534,15 @@ def main():
         for job in plan['jobs']:
             mark = 'DUE' if job in jobs else '   '
             try:
-                check_job(job, cfg)
+                source = check_job(job, cfg)
                 checked_targets(job, targets, cfg)
                 sends = gateway_targets(job, targets)
                 if sends:
                     upload_recipients(cfg)
                 problem = f'  (uploads to {", ".join(t["name"] for t, _ in sends)})' if sends else ''
+                if job['kind'] == 'newest':         # the file it would take now
+                    picked = pick_newest(source, split_newest(job['source'])[1], job.get('max_age_hours'))
+                    problem = f'  → {picked.name}{problem}'
             except (JobError, OSError) as e:
                 problem = f'  ← {e}'
             print(f'{mark} {job["slug"]:24} {job["kind"]:6} {job["source"]}{problem}')

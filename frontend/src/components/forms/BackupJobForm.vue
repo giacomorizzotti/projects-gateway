@@ -57,12 +57,12 @@ const platformTargets = computed(() => props.targets.filter(t =>
 const targetLabel = t => (t.stored_by === 'gateway' ? `${t.name} (uploaded, encrypted)` : `${t.name} (${t.path})`)
 const projectEnvironments = computed(() =>
   catalog.projects.find(p => p.id === data.project)?.environments ?? [])
-const sourceLabel = computed(() => ({ mysql: 'Database', files: 'Folder', sqlite: 'Database file', newest: 'Folder' })[data.kind])
+const sourceLabel = computed(() => ({ mysql: 'Database', files: 'Folder', sqlite: 'Database file', newest: 'Files' })[data.kind])
 const sourceHelp = computed(() => ({
   mysql: 'Its name in MySQL.',
   files: 'Absolute path; inside the agent’s source_roots.',
   sqlite: 'Absolute path to the .sqlite3 file; inside the agent’s source_roots.',
-  newest: 'Absolute path; its newest finished file, as it is (a dump a cron job makes there). Inside the agent’s source_roots.',
+  newest: 'A folder and which of its files count, e.g. /backup/shop/*.sql.gz (a dump folder also holds the script’s log). The newest finished match is copied as it is. Inside the agent’s source_roots.',
 })[data.kind])
 
 async function save() {

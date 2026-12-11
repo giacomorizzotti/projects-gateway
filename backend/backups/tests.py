@@ -225,7 +225,7 @@ class UploadTests(Fixture):
         self.offsite = BackupTarget.objects.create(platform=self.platform, name='offsite', path=str(self.root / 'vps'),
                                                    stored_by='gateway', keep=2, keep_days=30)
         self.vps_job = BackupJob.objects.create(slug='shop-db', name='Shop DB', platform=self.other, kind='newest',
-                                                source='/backup/shop', folder='shop', prefix='shop')
+                                                source='/backup/shop/*.sql.gz', folder='shop', prefix='shop')
         JobTarget.objects.create(job=self.vps_job, target=self.offsite, position=0)
         self.token = BackupAgent.issue(self.other)
         self.web = APIClient()
@@ -307,9 +307,12 @@ class UploadTests(Fixture):
         self.assertEqual(make(path=str(self.root / 'a'), stored_by='gateway', keep=1, keep_days=7).status_code, 201)
         r = self.web.patch(f'/api/backup-targets/{self.offsite.id}/', {'stored_by': 'agent'}, format='json')
         self.assertIn('stored_by', r.json())                                       # jobs use it
-        job = self.web.post('/api/backup-jobs/', {'name': 'VPS files', 'platform': self.other.id, 'kind': 'newest',
-                                                  'source': '/backup/files', 'target_ids': [self.offsite.id]},
-                            format='json')
+        newest = lambda source: self.web.post('/api/backup-jobs/', {
+            'name': 'VPS files', 'platform': self.other.id, 'kind': 'newest', 'source': source,
+            'target_ids': [self.offsite.id]}, format='json')
+        for bad in ('/backup/files', '/backup/files/', '/backup/*/x.tar.gz', '/backup/files/-*.tar.gz'):
+            self.assertIn('source', newest(bad).json(), bad)                      # which files count, always
+        job = newest('/backup/files/*.tar.gz')
         self.assertEqual(job.status_code, 201, job.content)                       # another platform's job may use it
         with override_settings(BACKUP_UPLOAD_ROOT=''):
             self.assertIn('stored_by', make(path=str(self.root / 'b'), stored_by='gateway').json())

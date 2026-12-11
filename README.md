@@ -40,7 +40,7 @@ How code is written, secured, tested, documented and deployed in your projects, 
 
 A planner in the gateway, and an agent on each server.
 
-- **In the gateway** you define targets (folders) and jobs: a MySQL dump, a folder zip, an SQLite copy (through its backup API, safe while the app writes) or the newest file a cron job left in a folder, daily, weekly, monthly or yearly at a set hour.
+- **In the gateway** you define targets (folders) and jobs: a MySQL dump, a folder zip, an SQLite copy (through its backup API, safe while the app writes) or the newest file of a kind (`*.sql.gz`) a cron job left in a folder, daily, weekly, monthly or yearly at a set hour.
 - **The agent** is one Python file with no dependencies, run from cron every 15 minutes. It checks in, makes each due backup in the job's first target, verifies it, copies it to the other targets, keeps the newest N where a target says so, and reports every run and the free space left.
 - **"Back up now"** runs a job at the agent's next check-in.
 - **Limits:** the agent's own config file, on its server, sets which folders it may read and write. Nothing the gateway sends can widen them.

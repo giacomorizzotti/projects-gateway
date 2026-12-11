@@ -13,6 +13,9 @@ DEFAULT_EXCLUDES = ['*/node_modules/*', '*/venv/*', '*/venv-*/*', '*/.venv/*']
 # or a path outside its allowed roots.
 NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
 DATABASE = re.compile(r'^[A-Za-z0-9_$][A-Za-z0-9_$-]*$')
+# A newest-file job's source ends in which files count (/backup/shop/*.sql.gz): a dump folder
+# also holds the dump script's log, written after the dump. As the agent's NEWEST_PATTERN.
+NEWEST_PATTERN = re.compile(r'^(?!-)[A-Za-z0-9._-]*[*?][A-Za-z0-9._*?-]*$')
 
 
 class BackupTargetSerializer(serializers.ModelSerializer):
@@ -103,6 +106,11 @@ class BackupJobSerializer(AutoSlugMixin, serializers.ModelSerializer):
         else:
             if not source.startswith('/') or '..' in source.split('/'):
                 errors['source'] = 'An absolute path, without "..".'
+            elif kind == BackupJob.Kind.NEWEST:
+                folder, _, pattern = source.rpartition('/')
+                if not folder or any(c in folder for c in '*?[') or not NEWEST_PATTERN.match(pattern):
+                    errors['source'] = ('The folder and which of its files count, e.g. /backup/shop/*.sql.gz: '
+                                        'a dump folder also holds the script’s log.')
         excludes = get('excludes') or []
         if not isinstance(excludes, list) or not all(isinstance(e, str) and e and not e.startswith('-') for e in excludes):
             errors['excludes'] = 'A list of zip patterns, none starting with "-".'

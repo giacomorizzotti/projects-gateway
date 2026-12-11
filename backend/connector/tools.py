@@ -751,12 +751,13 @@ def set_backup_job(
         max_length=_max(BackupJob, 'name'))],
     kind: Annotated[BackupKind | None, Field(description=(
         'mysql: a MySQL dump; files: a folder, zipped; sqlite: a SQLite database file (through its backup '
-        'API, safe while the app writes); newest: the newest file in a folder, as it is (a dump a cron job '
-        'makes there). Needed for a new job.'))] = None,
+        'API, safe while the app writes); newest: the newest file of a kind in a folder, as it is (a dump a '
+        'cron job makes there). Needed for a new job.'))] = None,
     source: Annotated[str | None, Field(description=(
-        'mysql: the database name. files, sqlite and newest: the absolute path, which must be inside the folders the '
-        'agent may read (its own config on the server says which: outside them, the run fails). Needed for '
-        'a new job.'), max_length=_max(BackupJob, 'source'))] = None,
+        'mysql: the database name. files and sqlite: the absolute path. newest: the folder and which of its '
+        'files count, e.g. /backup/shop/*.sql.gz (a dump folder also holds the script’s log). Paths must be '
+        'inside the folders the agent may read (its own config on the server says which: outside them, the '
+        'run fails). Needed for a new job.'), max_length=_max(BackupJob, 'source'))] = None,
     credentials: Annotated[str | None, Field(description=(
         'mysql only: the name of the option file holding the database login, in the agent’s credentials '
         'folder (e.g. shop.cnf). Never the password itself: the user writes that file.'),
