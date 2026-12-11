@@ -498,7 +498,7 @@ class DocToolTests(DemoCatalog):
         self.assertEqual((change.target, change.label), ('doc', 'Deploy runbook'))
         self.assertTrue(self.ok('get_project', {'project': 'rental-shop'})['docs'][0].startswith('Deploy runbook (deploy-runbook)'))
         text = self.call('get_project_doc', {'project': 'rental-shop', 'doc': 'deploy-runbook'}).content[0].text
-        self.assertIn('a doc of Rental shop (rental-shop)', text)
+        self.assertIn('a doc of the project Rental shop (rental-shop)', text)
         self.assertIn('1. Pull\n2. Build', text)
         long = 'x' * 1000
         replaced = self.ok('set_project_doc', {'project': 'rental-shop', 'doc': 'Deploy runbook', 'body': long,
@@ -510,10 +510,35 @@ class DocToolTests(DemoCatalog):
         self.assertEqual(self.ok('set_project_doc', {'project': 'rental-shop', 'doc': 'Deploying',
                                                      'body': long})['result'], 'unchanged')
 
+    def test_a_platform_doc(self):
+        data = self.ok('set_project_doc', {'platform': 'Cloud VPS', 'doc': 'Server setup', 'body': '- Debian 12'})
+        self.assertEqual((data['result'], data['platform'], data['doc']),
+                         ('created', 'Cloud VPS (cloud-vps)', 'Server setup (server-setup)'))
+        self.assertNotIn('project', data)
+        change = CatalogChange.objects.get()
+        self.assertEqual((change.project, change.platform.slug, change.project_name, change.label),
+                         (None, 'cloud-vps', 'Cloud VPS', 'Server setup'))
+        text = self.call('get_project_doc', {'platform': 'cloud-vps', 'doc': 'server-setup'}).content[0].text
+        self.assertIn('a doc of the platform Cloud VPS (cloud-vps)', text)
+        self.assertIn('- Debian 12', text)
+        self.assertIn('Cloud VPS (cloud-vps): VPS · docs: Server setup (server-setup)', self.ok('get_catalog')['platforms'])
+        shop = self.ok('get_project', {'project': 'rental-shop'})            # runs on the VPS: sees its docs
+        self.assertTrue(shop['platform_docs']['Cloud VPS (cloud-vps)'][0].startswith('Server setup (server-setup)'))
+        self.assertNotIn('docs', shop)                                        # its own: none
+        self.assertEqual(self.ok('set_project_doc', {'platform': 'cloud-vps', 'doc': 'Server setup',
+                                                     'body': '- Debian 12'})['result'], 'unchanged')
+        # A project's doc may share the title: each owner has its own.
+        self.assertEqual(self.ok('set_project_doc', {'project': 'rental-shop', 'doc': 'Server setup',
+                                                     'body': 'x'})['result'], 'created')
+
     def test_refusals(self):
         self.refused('get_project_doc', {'project': 'rental-shop', 'doc': 'Nope'}, 'has no doc named "Nope"')
+        self.refused('get_project_doc', {'platform': 'cloud-vps', 'doc': 'Nope'}, 'Cloud VPS has no doc named "Nope"')
         self.refused('set_project_doc', {'project': 'rental-shop', 'doc': 'Keys',
                                          'body': 'gh' + 'p_' + 'a1B2c3D4e5' * 4}, 'Nothing was saved')
+        self.refused('set_project_doc', {'doc': 'Lost', 'body': 'x'}, 'Name a project or a platform')
+        self.refused('set_project_doc', {'project': 'rental-shop', 'platform': 'cloud-vps', 'doc': 'Both',
+                                         'body': 'x'}, 'Name a project or a platform')
         self.assertFalse(CatalogChange.objects.exists())
 
 

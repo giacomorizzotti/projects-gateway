@@ -357,7 +357,10 @@ class CatalogChange(models.Model):
     target = models.CharField(max_length=20, choices=Target.choices)
     project = models.ForeignKey(Project, null=True, blank=True, on_delete=models.SET_NULL,
                                 related_name='changes')
-    project_name = models.CharField(max_length=120)               # kept if the project goes
+    # A platform's doc is filed under its platform instead (project empty).
+    platform = models.ForeignKey(Platform, null=True, blank=True, on_delete=models.SET_NULL,
+                                 related_name='changes')
+    project_name = models.CharField(max_length=120)               # or the platform's; kept if it goes
     # The environment's or repository's name, or the dependency ("→ demo-ui, PROD"); blank for
     # the project itself. A repository's change is filed under the project it was named through.
     label = models.CharField(max_length=255, blank=True)

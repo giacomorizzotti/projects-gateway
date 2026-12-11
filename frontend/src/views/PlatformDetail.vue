@@ -8,6 +8,7 @@ import Space from '@/mini/components/Space.vue'
 import LoadingBox from '@/mini/components/LoadingBox.vue'
 import RichText from '@/mini/components/RichText.vue'
 import Button from '@/mini/components/Button.vue'
+import DocsBox from '@/components/DocsBox.vue'
 import EditButton from '@/components/EditButton.vue'
 import ProjectCard from '@/components/ProjectCard.vue'
 import PlatformForm from '@/components/forms/PlatformForm.vue'
@@ -112,6 +113,7 @@ const hosted = computed(() => {
               <tr v-if="platform.hostnames.length"><th style="vertical-align: middle;">Hostnames</th><td><code v-for="ip in platform.hostnames" :key="ip" class="me-05 mb-0 black-bg">{{ ip }}</code></td></tr>
             </tbody>
           </table>
+          <DocsBox owner="platform" :owner-id="platform.id" :owner-slug="platform.slug" class="mt-2"/>
         </Box>
 
         <Box :size="100">

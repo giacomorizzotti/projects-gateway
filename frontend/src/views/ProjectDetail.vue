@@ -14,12 +14,11 @@ import ProjectForm from '@/components/forms/ProjectForm.vue'
 import EnvironmentForm from '@/components/forms/EnvironmentForm.vue'
 import DependencyForm from '@/components/forms/DependencyForm.vue'
 import LinkForm from '@/components/forms/LinkForm.vue'
-import ProjectDocForm from '@/components/forms/ProjectDocForm.vue'
+import DocsBox from '@/components/DocsBox.vue'
 import { api } from '@/api'
 import { useCatalogStore } from '@/stores/catalog'
 import { dependencyHow, dependencyUpdate, envClass, formatDate, statusBoxClass, envBorderColor } from '@/utils/format'
 import { expiryClass } from '@/utils/domains'
-import { docFromFile, errorText } from '@/utils/docs'
 
 const props = defineProps({ slug: { type: String, required: true } })
 
@@ -63,48 +62,14 @@ async function fetchStandards(slug = props.slug) {
   }
 }
 
-// Its docs: Markdown texts longer than the notes (runbooks, architecture…), each on its own page.
-const docs = ref([])
-async function fetchDocs(slug = props.slug) {
-  try {
-    docs.value = await api(`project-docs/?project=${encodeURIComponent(slug)}`)
-  } catch {
-    docs.value = []
-  }
-}
-
-// "Upload .md": the file becomes a new doc at once, titled by its first heading (or its name).
-const docFile = ref(null)
-const uploading = ref(false)
-const docError = ref('')
-async function uploadDoc(event) {
-  const file = event.target.files?.[0]
-  event.target.value = ''
-  if (!file || !project.value) return
-  uploading.value = true
-  docError.value = ''
-  try {
-    const { title, body } = await docFromFile(file)
-    await api('project-docs/', { method: 'POST', body: { project: project.value.id, title, body } })
-    await fetchDocs()
-  } catch (e) {
-    docError.value = `${file.name}: ${errorText(e)}`
-  } finally {
-    uploading.value = false
-  }
-}
-
 watch(() => props.slug, (slug) => {
   project.value = null
   error.value = ''
   changes.value = []
   standards.value = []
-  docs.value = []
-  docError.value = ''
   fetchProject(slug)
   fetchChanges(slug)
   fetchStandards(slug)
-  fetchDocs(slug)
 }, { immediate: true })
 
 // "Used by", grouped by how they include this project (all the CDN @main ones together…).
@@ -112,7 +77,7 @@ const dependentsSorted = computed(() => [...(project.value?.dependents || [])].s
   (a.via_label || '~').localeCompare(b.via_label || '~') || (a.version || '').localeCompare(b.version || '')
   || a.project_detail.name.localeCompare(b.project_detail.name)))
 
-// Which form is open: { type: 'project' | 'environment' | 'dependency' | 'link' | 'doc', item }.
+// Which form is open: { type: 'project' | 'environment' | 'dependency' | 'link', item }.
 const editing = ref(null)
 const open = (type, item = null) => { editing.value = { type, item } }
 const close = () => { editing.value = null }
@@ -138,12 +103,6 @@ function onChildSaved() {
   close()
   fetchProject()
   fetchStandards()      // an environment's platform may change which sections it gets
-}
-
-function onDocSaved() {
-  close()
-  docError.value = ''
-  fetchDocs()
 }
 </script>
 
@@ -340,21 +299,7 @@ function onDocSaved() {
           </Box>
 
           <Box :size="33">
-            <h3 class="flex flex-wrap align-items-center">
-              Docs
-              <Button size="S" invert class="m-0 ms-1" @click="open('doc')">+ New</Button>
-              <Button size="S" invert class="m-0 ms-05" :disabled="uploading" @click="docFile?.click()">Upload .md</Button>
-              <input ref="docFile" type="file" accept=".md,.markdown,text/markdown,text/plain" style="display: none" @change="uploadDoc">
-            </h3>
-            <p v-if="docError" class="S danger-text" role="alert">{{ docError }}</p>
-            <p v-if="!docs.length" class="muted-text">None yet.</p>
-            <ul v-else class="env-list">
-              <li v-for="d in docs" :key="d.id">
-                <RouterLink :to="{ name: 'project-doc', params: { slug: project.slug, doc: d.slug } }">{{ d.title }}</RouterLink>
-                <span class="muted-text XS">&nbsp;&nbsp;·&nbsp;&nbsp;{{ formatDate(d.updated_at) }}</span>
-              </li>
-            </ul>
-            <p class="XS grey-text">Longer texts than the notes. Claude reads and writes them too.</p>
+            <DocsBox owner="project" :owner-id="project.id" :owner-slug="project.slug"/>
           </Box>
 
           <Box :size="100" v-if="changes.length" class="wrap-anywhere">
@@ -379,7 +324,6 @@ function onDocSaved() {
                       @close="close" @saved="onChildSaved"/>
       <LinkForm :visible="isOpen('link')" :owner="{ project: project.id }" :ownerName="project.name" :link="itemFor('link')"
                 @close="close" @saved="onChildSaved"/>
-      <ProjectDocForm :visible="isOpen('doc')" :project-id="project.id" @close="close" @saved="onDocSaved"/>
     </template>
   </Container>
 </template>

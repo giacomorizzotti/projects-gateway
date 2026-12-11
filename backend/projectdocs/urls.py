@@ -4,6 +4,6 @@ from . import views
 
 router = DefaultRouter(trailing_slash=True)
 router.include_root_view = False
-router.register('project-docs', views.ProjectDocViewSet, basename='projectdoc')
+router.register('docs', views.DocViewSet, basename='doc')
 
 urlpatterns = router.urls

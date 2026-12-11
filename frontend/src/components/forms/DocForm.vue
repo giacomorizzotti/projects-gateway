@@ -1,6 +1,6 @@
 <script setup>
-// Create (doc = null) or edit one of a project's docs: a title and a Markdown text. "Replace
-// with a .md file" loads a file into the editor; nothing is saved before Save.
+// Create (doc = null) or edit a project's or a platform's doc: a title and a Markdown text.
+// "Replace with a .md file" loads a file into the editor; nothing is saved before Save.
 import { computed, reactive, ref, watch } from 'vue'
 import Boxes from '@/mini/components/Boxes.vue'
 import Box from '@/mini/components/Box.vue'
@@ -14,7 +14,7 @@ import { docFromFile } from '@/utils/docs'
 
 const props = defineProps({
   visible: Boolean,
-  projectId: { type: Number, required: true },
+  owner: { type: Object, default: null },        // a new doc's: { project: id } or { platform: id }
   doc: { type: Object, default: null },
 })
 const emit = defineEmits(['close', 'saved', 'deleted'])
@@ -52,14 +52,14 @@ async function save() {
   let saved = null
   const ok = await form.run(async () => {
     saved = props.doc
-      ? await api(`project-docs/${props.doc.id}/`, { method: 'PATCH', body: { title: data.title, body: data.body } })
-      : await api('project-docs/', { method: 'POST', body: { project: props.projectId, ...data } })
+      ? await api(`docs/${props.doc.id}/`, { method: 'PATCH', body: { title: data.title, body: data.body } })
+      : await api('docs/', { method: 'POST', body: { ...props.owner, ...data } })
   })
   if (ok) emit('saved', saved)
 }
 
 async function remove() {
-  const ok = await form.run(() => api(`project-docs/${props.doc.id}/`, { method: 'DELETE' }))
+  const ok = await form.run(() => api(`docs/${props.doc.id}/`, { method: 'DELETE' }))
   if (ok) emit('deleted')
 }
 

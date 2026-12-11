@@ -1,4 +1,4 @@
-// Project docs as .md files, in (upload) and out (download).
+// Docs (a project's or a platform's) as .md files, in (upload) and out (download).
 import { ApiError } from '@/api'
 
 export const MAX_DOC_CHARS = 200_000          // as the backend (projectdocs.models.MAX_BODY)

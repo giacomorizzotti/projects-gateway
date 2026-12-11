@@ -33,6 +33,7 @@ const short = value => (show(value).length > LONG ? `${show(value).slice(0, LONG
           <span :class="[c.action === 'created' ? 'success-bg' : 'info-bg', 'flag border-0 p-05 me-05']">{{ c.action_label.toLowerCase() }}</span>
           <template v-if="showProject">
             <RouterLink v-if="c.project" :to="{ name: 'project', params: { slug: c.project.slug } }" class="project-text">{{ c.project.name }}</RouterLink>
+            <RouterLink v-else-if="c.platform" :to="{ name: 'platform', params: { slug: c.platform.slug } }" class="platform-text">{{ c.platform.name }}</RouterLink>
             <span v-else>{{ c.project_name }}</span>
           </template>
           <span v-if="c.target !== 'project'" class="light-grey-text"><template v-if="showProject">&nbsp;&nbsp;·&nbsp;&nbsp;</template>{{ c.target_label.toLowerCase() }} {{ c.label }}</span>

@@ -9,7 +9,7 @@ It's made for one person or a small studio with dozens of sites spread over a ho
 ### The catalog
 
 - **Projects**, in groups you define (the dashboard's sections). Each has a client, a status (active, in development, maintenance, discontinued, archived), a one-line description and Markdown notes.
-- **Docs**: a project's longer texts (a runbook, the architecture, decisions), in Markdown, each on a page of its own. Write one in the app or upload a `.md` file, and download it as `.md` again. Text that looks like a secret is refused, as in the standards.
+- **Docs**: a project's or a platform's longer texts (a runbook, the architecture, decisions; how a server is set up, what its cron runs, how to restore it), in Markdown, each on a page of its own. Write one in the app or upload a `.md` file, and download it as `.md` again. Text that looks like a secret is refused, as in the standards.
 - **Environments**: a project's PROD, TEST, DEV or local copies. Each has its URLs, the platform it runs on, the path there, its runtime, the git branch it runs from, how it's deployed, and whether it's health-checked. One that isn't live yet is marked planned and never checked.
 - **Platforms**: where things run. A home server, a VPS, shared hosting, a client's server, a LAN device, third-party hosting or any kind you add, each with its provider, IPv4 and IPv6 addresses (or a dynamic DNS name), hostnames, OS, admin links and cleanup notes. A platform's page shows every project on it: what breaks if it goes down.
 - **Repositories** on GitHub, Bitbucket, a host's deploy remote, or local only, each linked to one or more projects.
@@ -54,10 +54,10 @@ A planner in the gateway, and an agent on each server.
 
 An optional remote MCP server at `/mcp`. Add it once to Claude as a custom connector, and every Claude session on that account can read the catalog and keep it up to date (Claude Code included):
 
-- **Reads:** the catalog's vocabulary with every project on one line (`get_catalog`), which project a name, URL, domain, repository or folder belongs to (`search`), everything about one project, with its live status, its backup jobs, its docs and what needs attention (`get_project`), one of its docs (`get_project_doc`), and the coding standards for a project, as Markdown (`get_standards`). The standards are read-only here: they're instructions to every Claude session, so no session can rewrite what the next one is told.
+- **Reads:** the catalog's vocabulary with every project on one line (`get_catalog`), which project a name, URL, domain, repository or folder belongs to (`search`), everything about one project, with its live status, its backup jobs, its docs (and those of the platforms it runs on) and what needs attention (`get_project`), one doc of a project or a platform (`get_project_doc`), and the coding standards for a project, as Markdown (`get_standards`). The standards are read-only here: they're instructions to every Claude session, so no session can rewrite what the next one is told.
 - **Writes:** `create_project`, `update_project`, `update_repository`, `set_environment`, `set_dependency`, `set_backup_job` and `set_project_doc`.
   - `set_backup_job` only proposes: a new job runs once you approve it on the Backups page, and an approved job changes only there (through the connector: its notes, and "back up now"). So no session can quietly weaken a backup that runs.
-  - `set_project_doc` creates a doc or replaces its whole text. The change log keeps the text before, so a bad rewrite can be put back.
+  - `set_project_doc` creates a project's or a platform's doc, or replaces its whole text. The change log keeps the text before, so a bad rewrite can be put back.
   - They go through the same validation as the web forms.
   - They name things by slug or name, never by id, so the approval Claude asks for reads "Rental shop", not "project 12".
   - Technologies, services and repositories are added or removed one at a time, never replaced as a whole.
@@ -248,7 +248,7 @@ backend/
   domains/      domains and registry lookups
   backups/      the backup planner and the agents' API
   standards/    the coding standards: sections, which projects each is for, the text Claude reads
-  projectdocs/  the projects' docs (Markdown)
+  projectdocs/  the docs of projects and platforms (Markdown)
   connector/    the Claude connector: a remote MCP server over the catalog (mcp_serve)
 frontend/       the Vue app: views, forms, stores
 deploy/         scan_local.py and backup_agent.py (run on the host), an nginx example

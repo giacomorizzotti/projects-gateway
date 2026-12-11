@@ -5,7 +5,7 @@
 Everything in the dev database is replaced by seed/demo.yaml (through import_inventory) plus
 live status made up around it: health checks (one site down, one failing, one certificate
 about to expire), the host scan (repos with changes or unpushed commits, nginx sites, a failed
-unit), domains near their expiry, backup jobs and runs (one failed), a project doc. Every page
+unit), domains near their expiry, backup jobs and runs (one failed), a project's and a platform's doc. Every page
 and kind of "needs attention" item has something to show, and nothing comes from the real
 catalog.
 
@@ -35,7 +35,7 @@ from catalog.management.commands.refresh_dev_db import dev_database
 from catalog.models import Client, Environment, Platform, Project, Repository, Service
 from domains.models import Domain
 from monitoring.models import CheckEvent, LocalScan, MonitorState, UrlCheck
-from projectdocs.models import ProjectDoc
+from projectdocs.models import Doc
 
 DEMO = settings.REPO_DIR / 'seed' / 'demo.yaml'
 # The demo's home server: after the import it takes the slug the host scan describes
@@ -203,8 +203,9 @@ class Command(BaseCommand):
                 domain.projects.add(Project.objects.get(slug='demo-ui'))
 
     def docs(self):
-        """A runbook for the rental shop, so its Docs box and the doc page have something to show."""
-        ProjectDoc.objects.create(
+        """A runbook for the rental shop and a setup note for the VPS, so the Docs boxes and the doc
+        page have something to show."""
+        Doc.objects.create(
             project=Project.objects.get(slug='rental-shop'), title='Deploy runbook', slug='deploy-runbook', position=1,
             body='# Deploy runbook\n\n'
                  '### PROD\n\n'
@@ -215,6 +216,15 @@ class Command(BaseCommand):
                  '- `docker compose logs -f app` shows why.\n'
                  '- Roll back with `git checkout <previous tag>` and build again.\n\n'
                  'The payment keys live in the server\'s `.env`, never here.\n')
+        Doc.objects.create(
+            platform=Platform.objects.get(slug='cloud-vps'), title='Server setup', slug='server-setup', position=1,
+            body='# Server setup\n\n'
+                 '- Debian 12, Docker Compose: one stack per project in `/srv/<project>`.\n'
+                 '- One reverse proxy in front of them all renews the certificates.\n'
+                 '- Scheduled jobs live in `/etc/cron.d/`, never in a user\'s crontab.\n\n'
+                 '### After a reboot\n\n'
+                 '1. `docker ps`: every stack should be up.\n'
+                 '2. Open each production site once.\n')
 
     def backups(self, now):
         """The home server's agent, a disk, three jobs: two fine, one whose last run failed."""

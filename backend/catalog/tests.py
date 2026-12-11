@@ -424,6 +424,7 @@ class SeedDevDataTests(TestCase):
         self.assertTrue(UrlCheck.objects.filter(state='down').exists())
         self.assertEqual(Domain.objects.count(), 4)
         self.assertTrue(Project.objects.get(slug='rental-shop').docs.exists())
+        self.assertTrue(Platform.objects.get(slug='cloud-vps').docs.exists())
         kinds = {i['kind'] for i in attention.items()}
         self.assertTrue({'down', 'backup', 'domain', 'tls', 'service', 'nginx', 'git'} <= kinds, kinds)
 

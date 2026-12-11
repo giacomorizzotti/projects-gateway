@@ -51,9 +51,11 @@ and after.
 Never write secrets into it (passwords, keys, tokens, .env values): say where they live \
 instead.
 
-Projects can have docs: Markdown documents longer than their notes (a runbook, the \
-architecture, decisions). get_project lists them and get_project_doc reads one. When your work \
-changes what a doc says, update it with set_project_doc in the same piece of work.
+Projects and platforms can have docs: Markdown documents longer than their notes (a project's \
+runbook, architecture, decisions; a server's setup, scheduled jobs, restore steps). get_project \
+lists a project's docs and those of the platforms it runs on, get_catalog every platform's, and \
+get_project_doc reads one (pass project or platform). When your work changes what a doc says, \
+update it with set_project_doc in the same piece of work.
 
 Backups: get_project lists a project's backup jobs and their last runs; get_catalog lists the \
 platforms whose backup agent runs jobs, with their targets. After you set up a database or a \

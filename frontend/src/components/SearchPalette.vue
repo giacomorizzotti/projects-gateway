@@ -31,7 +31,7 @@ let extrasAt = 0
 async function loadExtras() {
   if (Date.now() - extrasAt < EXTRAS_MAX_AGE) return
   extrasAt = Date.now()
-  const [s, b, d] = await Promise.allSettled([api('standards/'), api('backups/'), api('project-docs/')])
+  const [s, b, d] = await Promise.allSettled([api('standards/'), api('backups/'), api('docs/')])
   if (s.status === 'fulfilled') standards.value = s.value
   if (b.status === 'fulfilled') backups.value = b.value.jobs
   if (d.status === 'fulfilled') docs.value = d.value

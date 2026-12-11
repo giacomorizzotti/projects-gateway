@@ -1,5 +1,5 @@
-"""The connector's tools: five reads and seven writes over the catalog, the project docs, the
-backup jobs and the coding standards.
+"""The connector's tools: five reads and seven writes over the catalog, the docs (of projects and
+platforms), the backup jobs and the coding standards.
 
 Plain synchronous functions on the ORM (server.py runs them in Django's thread). Every argument
 names things by slug or name (names.py), and nothing a tool returns carries a database id:
@@ -37,8 +37,8 @@ from catalog.serializers import (DependencySerializer, EnvironmentSerializer, Pr
                                  RepositorySerializer)
 from domains.models import Domain
 from monitoring import attention
-from projectdocs.models import MAX_BODY, ProjectDoc
-from projectdocs.serializers import ProjectDocSerializer
+from projectdocs.models import MAX_BODY, Doc
+from projectdocs.serializers import DocSerializer
 from monitoring.models import UrlCheck
 from standards import text as standards_text
 from standards.models import ProjectFacts, sections_for
@@ -57,6 +57,11 @@ BackupKind = Literal[tuple(BackupJob.Kind.values)]
 BackupFrequency = Literal[tuple(BackupJob.Frequency.values)]
 
 ProjectName = Annotated[str, Field(description='The project’s slug or name (get_catalog lists them).')]
+DocProject = Annotated[str | None, Field(description=(
+    'For a project’s doc: the project’s slug or name. Name a project or a platform, not both.'))]
+DocPlatform = Annotated[str | None, Field(description=(
+    'For a platform’s doc (how a server is set up, what its cron runs, how to restore it): the '
+    'platform’s slug or name.'))]
 Names = list[str] | None
 
 
@@ -71,9 +76,9 @@ def _max(model, field):
 def get_catalog() -> dict[str, Any]:
     """The catalog's vocabulary and every project on one line: the groups, platforms, clients,
     technologies (by category) and services that writes can name, the allowed values of the
-    fixed fields, the backup targets of each platform with a backup agent (the only ones
-    set_backup_job can use), then each project with its group, status, client and
-    environments. Read it first to know the exact names."""
+    fixed fields, the platforms' docs (get_project_doc reads one), the backup targets of each
+    platform with a backup agent (the only ones set_backup_job can use), then each project with
+    its group, status, client and environments. Read it first to know the exact names."""
     groups = list(ProjectGroup.objects.all())
     group_names = {g.slug: g.name for g in groups}
     kinds = dict(PlatformKind.objects.values_list('slug', 'name'))
@@ -89,7 +94,7 @@ def get_catalog() -> dict[str, Any]:
         'environment_kinds': Environment.Kind.values,
         'dependency_kinds': Dependency.Kind.values,
         'dependency_vias': dict(Dependency.Via.choices),
-        'platforms': [f'{p.name} ({p.slug}): {kinds.get(p.kind, p.kind)}' for p in Platform.objects.all()],
+        'platforms': [_platform_line(p, kinds) for p in Platform.objects.prefetch_related('docs')],
         'repository_hostings': [f'{h.name} ({h.slug})' for h in RepositoryHosting.objects.all()],
         'clients': [c.name for c in Client.objects.all()],
         'technologies': dict(sorted(technologies.items())),
@@ -97,6 +102,16 @@ def get_catalog() -> dict[str, Any]:
         'backup_targets': _backup_targets(),
         'projects': [_project_line(p, group_names) for p in projects],
     }
+
+
+def _platform_line(p, kinds):
+    line = f'{p.name} ({p.slug}): {kinds.get(p.kind, p.kind)}'
+    docs = [f'{d.title} ({d.slug})' for d in p.docs.all()]
+    return line + (f' · docs: {", ".join(docs)}' if docs else '')
+
+
+def _doc_line(d):
+    return f'{d.title} ({d.slug}), updated {timezone.localtime(d.updated_at):%Y-%m-%d}'
 
 
 UPLOADS_KEY = 'Stored by the gateway: uploads, encrypted, from any platform with an agent'
@@ -201,7 +216,7 @@ def get_project(project: ProjectName) -> dict[str, Any]:
     """Everything about one project: its environments (URLs, platform, path, runtime, deploy,
     and each URL's live status), repositories, technologies, what it depends on and how it
     includes it (via, version, reference), what depends on it, services, links, domains, its
-    docs (get_project_doc reads one), its backup jobs (what, when, where to, whether approved,
+    docs and those of the platforms it runs on (get_project_doc reads one), its backup jobs (what, when, where to, whether approved,
     the last run), what needs attention,
     its latest changes, and the titles of the coding standards for it (get_standards has their
     text)."""
@@ -225,6 +240,10 @@ def get_project(project: ProjectName) -> dict[str, Any]:
     domains = [d for d in Domain.objects.all() if d.pk in linked or any(d.covers(h) for h in hosts)]
     group = ProjectGroup.objects.filter(slug=p.group).first()
     hostings = dict(RepositoryHosting.objects.values_list('slug', 'name'))
+    platforms = {e.platform_id for e in p.environments.all() if e.platform_id}
+    platform_docs = defaultdict(list)
+    for d in Doc.objects.filter(platform__in=platforms).select_related('platform').order_by('platform__name', 'position', 'title'):
+        platform_docs[f'{d.platform.name} ({d.platform.slug})'].append(_doc_line(d))
     return _compact({
         'name': p.name,
         'slug': p.slug,
@@ -262,7 +281,8 @@ def get_project(project: ProjectName) -> dict[str, Any]:
         'links': [{'label': link.label, 'url': link.url} for link in p.links.all()],
         'domains': [_compact({'name': d.name, 'expires': d.expires_on.isoformat() if d.expires_on else None,
                               'auto_renew': d.auto_renew}) for d in domains],
-        'docs': [f'{d.title} ({d.slug}), updated {timezone.localtime(d.updated_at):%Y-%m-%d}' for d in p.docs.all()],
+        'docs': [_doc_line(d) for d in p.docs.all()],
+        'platform_docs': dict(platform_docs),
         'backups': [_backup_job(j) for j in p.backup_jobs.select_related('platform', 'environment')],
         'needs_attention': [_compact({'severity': i['severity'], 'title': i['title'], 'detail': i['detail']})
                             for i in attention.items() if (i['project'] or {}).get('slug') == p.slug],
@@ -299,15 +319,26 @@ def get_standards(
     return _markdown(standards_text.for_project(p, known, unknown))
 
 
+def _doc_owner(project, platform):
+    """The project or the platform a doc tool is about, and what to call it in the answer."""
+    if bool(project) == bool(platform):
+        raise ToolError('Name a project or a platform: the doc belongs to one of them.')
+    if project:
+        p = names.project(project)
+        return p, 'project'
+    return names.platform(platform), 'platform'
+
+
 def get_project_doc(
-    project: ProjectName,
-    doc: Annotated[str, Field(description='The doc’s title or slug (get_project lists them).')],
+    doc: Annotated[str, Field(description='The doc’s title or slug (get_project and get_catalog list them).')],
+    project: DocProject = None,
+    platform: DocPlatform = None,
 ) -> TextContent:
-    """One of a project's docs, in Markdown: its runbook, architecture, decisions… whatever
-    the user keeps there, longer than the project's notes."""
-    p = names.project(project)
-    d = names.project_doc(p, doc)
-    head = f'_“{d.title}”, a doc of {p.name} ({p.slug}). Updated {timezone.localtime(d.updated_at):%Y-%m-%d}._'
+    """One doc, in Markdown: a project's runbook, architecture, decisions…, or a platform's
+    setup, scheduled jobs, restore steps: whatever the user keeps there, longer than the notes."""
+    owner, kind = _doc_owner(project, platform)
+    d = names.doc(owner, doc)
+    head = f'_“{d.title}”, a doc of the {kind} {owner.name} ({owner.slug}). Updated {timezone.localtime(d.updated_at):%Y-%m-%d}._'
     return _markdown(f'{head}\n\n{d.body}' if d.body else f'{head}\n\n(empty)')
 
 
@@ -407,7 +438,7 @@ def repository_snapshot(r):
 
 
 def doc_snapshot(d):
-    d = ProjectDoc.objects.get(pk=d.pk)
+    d = Doc.objects.get(pk=d.pk)
     return {'title': d.title, 'body': d.body}
 
 
@@ -428,13 +459,15 @@ def _diff(before, after):
     return [{'field': k, 'before': before[k], 'after': v} for k, v in after.items() if before.get(k) != v]
 
 
-def _record(action, target, project, label, before, after):
+def _record(action, target, project, label, before, after, platform=None):
+    """One CatalogChange, filed under the project, or under the platform for a platform's doc."""
     fields = _diff(before, after)
     if not fields:
         return []
     user = _user()
     CatalogChange.objects.create(user=user, username=user.username, action=action, target=target,
-                                 project=project, project_name=project.name, label=label, fields=fields)
+                                 project=project, platform=platform, project_name=(project or platform).name,
+                                 label=label, fields=fields)
     return fields
 
 
@@ -868,35 +901,37 @@ def set_backup_job(
 
 
 def set_project_doc(
-    project: ProjectName,
     doc: Annotated[str, Field(description=(
-        'The doc’s title or slug: replaced if the project has a doc by that name, created with this '
-        'title otherwise.'), max_length=_max(ProjectDoc, 'title'))],
+        'The doc’s title or slug: replaced if the project or platform has a doc by that name, created '
+        'with this title otherwise.'), max_length=_max(Doc, 'title'))],
     body: Annotated[str, Field(description=(
         'Its whole text, in Markdown: it replaces the current one, so read it first with '
         'get_project_doc and change only what you mean to. Never secrets: say where they live.'),
         max_length=MAX_BODY)],
+    project: DocProject = None,
+    platform: DocPlatform = None,
     rename: Annotated[str | None, Field(description='A new title for it.',
-                                        max_length=_max(ProjectDoc, 'title'))] = None,
+                                        max_length=_max(Doc, 'title'))] = None,
 ) -> dict[str, Any]:
-    """Create one of a project's docs, or replace its text: the place for documentation longer
-    than the project's notes (a runbook, the architecture, decisions…). Keep it in step with
-    the code. The change log keeps the text before and after; docs are deleted only in the web
-    app."""
-    p = names.project(project)
-    existing = names.project_doc(p, doc, required=False)
+    """Create a project's or a platform's doc, or replace its text: the place for documentation
+    longer than the notes (a project's runbook, architecture, decisions…; a platform's setup,
+    scheduled jobs, restore steps). Keep it in step with the code or the server. The change log
+    keeps the text before and after; docs are deleted only in the web app."""
+    owner, kind = _doc_owner(project, platform)
+    existing = names.doc(owner, doc, required=False)
     with transaction.atomic():
         before = doc_snapshot(existing) if existing else None
         payload = {'body': body}
         if existing is None:
-            payload.update(project=p.pk, title=(rename or doc).strip())
+            payload.update({kind: owner.pk, 'title': (rename or doc).strip()})
         elif rename is not None:
             payload['title'] = rename
-        saved = _save(ProjectDocSerializer(existing, data=payload, partial=existing is not None))
+        saved = _save(DocSerializer(existing, data=payload, partial=existing is not None))
         action = CatalogChange.Action.UPDATED if before else CatalogChange.Action.CREATED
-        fields = _record(action, CatalogChange.Target.DOC, p, saved.title, before, doc_snapshot(saved))
+        fields = _record(action, CatalogChange.Target.DOC, owner if kind == 'project' else None, saved.title,
+                         before, doc_snapshot(saved), platform=owner if kind == 'platform' else None)
     result = action if fields else 'unchanged'
-    return {'result': result, 'project': f'{p.name} ({p.slug})', 'doc': f'{saved.title} ({saved.slug})',
+    return {'result': result, kind: f'{owner.name} ({owner.slug})', 'doc': f'{saved.title} ({saved.slug})',
             'changed': [{**f, 'before': _gist(f['before']), 'after': _gist(f['after'])} for f in fields]}
 
 

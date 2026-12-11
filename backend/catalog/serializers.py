@@ -395,17 +395,22 @@ class ServiceSerializer(AutoSlugMixin, serializers.ModelSerializer):
 
 class CatalogChangeSerializer(serializers.ModelSerializer):
     project = serializers.SerializerMethodField()
+    platform = serializers.SerializerMethodField()
     action_label = serializers.CharField(source='get_action_display', read_only=True)
     target_label = serializers.CharField(source='get_target_display', read_only=True)
 
     class Meta:
         model = CatalogChange
         fields = ['id', 'at', 'username', 'source', 'action', 'action_label', 'target', 'target_label',
-                  'project', 'project_name', 'label', 'fields']
+                  'project', 'platform', 'project_name', 'label', 'fields']
 
     def get_project(self, obj):
         # None once the project is deleted: project_name still says which it was.
         return {'slug': obj.project.slug, 'name': obj.project.name} if obj.project else None
+
+    def get_platform(self, obj):
+        # A platform's doc: filed under its platform (project_name holds the platform's name).
+        return {'slug': obj.platform.slug, 'name': obj.platform.name} if obj.platform else None
 
 
 def _string_list(value):

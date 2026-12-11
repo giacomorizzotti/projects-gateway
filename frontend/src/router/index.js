@@ -5,7 +5,7 @@ import LoginView from '@/mini/views/LoginView.vue'
 import Callback from '@/views/Callback.vue'
 import Dashboard from '@/views/Dashboard.vue'
 import ProjectDetail from '@/views/ProjectDetail.vue'
-import ProjectDoc from '@/views/ProjectDoc.vue'
+import DocPage from '@/views/DocPage.vue'
 import Platforms from '@/views/Platforms.vue'
 import PlatformDetail from '@/views/PlatformDetail.vue'
 import Repositories from '@/views/Repositories.vue'
@@ -22,9 +22,10 @@ const router = createRouter({
   routes: [
     { path: '/', name: 'dashboard', component: Dashboard },
     { path: '/projects/:slug', name: 'project', component: ProjectDetail, props: true },
-    { path: '/projects/:slug/docs/:doc', name: 'project-doc', component: ProjectDoc, props: true },
+    { path: '/projects/:slug/docs/:doc', name: 'project-doc', component: DocPage, props: route => ({ owner: 'project', ...route.params }) },
     { path: '/platforms', name: 'platforms', component: Platforms },
     { path: '/platforms/:slug', name: 'platform', component: PlatformDetail, props: true },
+    { path: '/platforms/:slug/docs/:doc', name: 'platform-doc', component: DocPage, props: route => ({ owner: 'platform', ...route.params }) },
     { path: '/repositories', name: 'repositories', component: Repositories },
     { path: '/status', name: 'status', component: Status },
     { path: '/backups', name: 'backups', component: Backups },

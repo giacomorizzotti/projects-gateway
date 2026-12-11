@@ -1,7 +1,7 @@
 // The search behind Ctrl+K: everything the gateway knows, as entries, and how they rank.
 //
 // It's all in the browser already (the catalog store and the status, plus the standards, the
-// backups and the projects' docs, read when the palette opens), so it searches as you type, with
+// backups and the docs of projects and platforms, read when the palette opens), so it searches as you type, with
 // no requests.
 //
 // An entry: { key, kind, label, detail, badge, to, filter, fields: [{ label, text, context }] }.
@@ -122,10 +122,11 @@ export function buildEntries({ catalog, attention = [], standards = [], backups 
   }
 
   for (const d of docs) {
-    const project = d.project_detail
+    const kind = d.platform_detail ? 'platform' : 'project'
+    const owner = d.platform_detail || d.project_detail
     add({ key: `doc-${d.id}`, kind: 'doc', label: d.title,
-          to: { name: 'project-doc', params: { slug: project.slug, doc: d.slug } }, detail: project.name,
-          fields: [field('name', d.title), field('text', d.body), field('project', project.name, true)] })
+          to: { name: `${kind}-doc`, params: { slug: owner.slug, doc: d.slug } }, detail: owner.name,
+          fields: [field('name', d.title), field('text', d.body), field(kind, owner.name, true)] })
   }
 
   for (const j of backups) {

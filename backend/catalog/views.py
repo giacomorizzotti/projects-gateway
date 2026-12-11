@@ -211,7 +211,7 @@ def changes(request):
         limit = min(max(int(request.query_params.get('limit', CHANGES_DEFAULT)), 1), CHANGES_MAX)
     except ValueError:
         limit = CHANGES_DEFAULT
-    qs = CatalogChange.objects.select_related('project')
+    qs = CatalogChange.objects.select_related('project', 'platform')
     if request.query_params.get('project'):
         qs = qs.filter(project__slug=request.query_params['project'])
     return Response(s.CatalogChangeSerializer(qs[:limit], many=True).data)

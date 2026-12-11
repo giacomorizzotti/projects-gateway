@@ -1,6 +1,6 @@
 <script setup>
-// One of a project's docs, rendered: edit it, download it as .md, delete it (from the form).
-// Claude reads and writes the same text through the connector (get_project_doc, set_project_doc).
+// One doc of a project or a platform, rendered: edit it, download it as .md, delete it (from the
+// form). Claude reads and writes the same text through the connector (get_project_doc, set_project_doc).
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import Container from '@/mini/components/Container.vue'
@@ -9,21 +9,26 @@ import Box from '@/mini/components/Box.vue'
 import Button from '@/mini/components/Button.vue'
 import LoadingBox from '@/mini/components/LoadingBox.vue'
 import MarkdownText from '@/mini/components/MarkdownText.vue'
-import ProjectDocForm from '@/components/forms/ProjectDocForm.vue'
+import DocForm from '@/components/forms/DocForm.vue'
 import { api } from '@/api'
 import { useCatalogStore } from '@/stores/catalog'
 import { downloadMarkdown } from '@/utils/docs'
 import { formatDate } from '@/utils/format'
 
 const props = defineProps({
-  slug: { type: String, required: true },
+  owner: { type: String, default: 'project' },    // 'project' | 'platform': from the route
+  slug: { type: String, required: true },        // the owner's
   doc: { type: String, required: true },
 })
 
 const router = useRouter()
 const catalog = useCatalogStore()
 catalog.load()
-const projectName = computed(() => catalog.projects.find(p => p.slug === props.slug)?.name || props.slug)
+const ownerName = computed(() => {
+  const list = props.owner === 'platform' ? catalog.platforms : catalog.projects
+  return list.find(o => o.slug === props.slug)?.name || props.slug
+})
+const ownerRoute = computed(() => ({ name: props.owner, params: { slug: props.slug } }))
 
 const current = ref(null)
 const loading = ref(true)
@@ -32,7 +37,7 @@ const error = ref('')
 async function load() {
   loading.value = true
   try {
-    const [found] = await api(`project-docs/?project=${encodeURIComponent(props.slug)}&slug=${encodeURIComponent(props.doc)}`)
+    const [found] = await api(`docs/?${props.owner}=${encodeURIComponent(props.slug)}&slug=${encodeURIComponent(props.doc)}`)
     current.value = found || null
     error.value = found ? '' : 'This doc doesn’t exist.'
   } catch (e) {
@@ -41,7 +46,7 @@ async function load() {
     loading.value = false
   }
 }
-watch(() => [props.slug, props.doc], () => {
+watch(() => [props.owner, props.slug, props.doc], () => {
   current.value = null                  // another doc (from the search): never show the last one meanwhile
   load()
 }, { immediate: true })
@@ -53,7 +58,7 @@ function onSaved(saved) {
 }
 function onDeleted() {
   editing.value = false
-  router.push({ name: 'project', params: { slug: props.slug } })
+  router.push(ownerRoute.value)
 }
 </script>
 
@@ -61,7 +66,7 @@ function onDeleted() {
   <Container>
     <Boxes>
       <Box :size="100">
-        <RouterLink :to="{ name: 'project', params: { slug } }"><span class="project-text">← {{ projectName }}</span></RouterLink>
+        <RouterLink :to="ownerRoute"><span :class="`${owner}-text`">← {{ ownerName }}</span></RouterLink>
       </Box>
       <Box :size="100" v-if="loading && !current"><LoadingBox dark/></Box>
       <Box :size="100" v-else-if="error"><p class="danger-box">{{ error }}</p></Box>
@@ -73,7 +78,7 @@ function onDeleted() {
             <Button size="S" color="warning" class="m-0" @click="editing = true" hard>Edit</Button>
           </p>
         </div>
-        <p class="XS grey-text mt-025 mb-1">A doc of {{ projectName }} · updated {{ formatDate(current.updated_at) }}</p>
+        <p class="XS grey-text mt-025 mb-1">A doc of {{ ownerName }} · updated {{ formatDate(current.updated_at) }}</p>
         <div class="fb-bg p-2">
           <MarkdownText v-if="current.body" :text="current.body" :markdown="true"/>
           <p v-else class="muted-text m-0">Empty.</p>
@@ -81,7 +86,7 @@ function onDeleted() {
       </Box>
     </Boxes>
 
-    <ProjectDocForm v-if="current" :visible="editing" :project-id="current.project" :doc="current"
-                    @close="editing = false" @saved="onSaved" @deleted="onDeleted"/>
+    <DocForm v-if="current" :visible="editing" :doc="current"
+             @close="editing = false" @saved="onSaved" @deleted="onDeleted"/>
   </Container>
 </template>
