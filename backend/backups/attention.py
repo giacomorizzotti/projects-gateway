@@ -3,6 +3,7 @@ from django.utils import timezone
 
 from catalog.models import Platform
 from .models import BackupAgent, BackupJob, BackupRun, BackupTarget
+from . import uploads
 from .planning import AGENT_SILENT, LOW_SPACE, LOW_SPACE_BYTES, job_problem
 
 
@@ -37,8 +38,11 @@ def attention(add, now=None):
 
     # Space on the targets, as their agents last saw it.
     for target in BackupTarget.objects.select_related('platform'):
-        agent = agents.get(target.platform_id)
-        disk = (agent.disk.get(str(target.id)) if agent else None) or {}
+        if target.stored_by == BackupTarget.StoredBy.GATEWAY:
+            disk = uploads.space(target)                  # the gateway's own: no agent reports it
+        else:
+            agent = agents.get(target.platform_id)
+            disk = (agent.disk.get(str(target.id)) if agent else None) or {}
         if disk.get('error'):
             add(f'target:{target.id}', 'backup', 'warning', f'Backup target unavailable: {target.name}',
                 f'{target.path} on {target.platform.name}: {disk["error"]}', platform=target.platform, page='backups')

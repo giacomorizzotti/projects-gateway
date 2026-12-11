@@ -97,12 +97,19 @@ def get_catalog() -> dict[str, Any]:
     }
 
 
+UPLOADS_KEY = 'Stored by the gateway: uploads, encrypted, from any platform with an agent'
+
+
 def _backup_targets():
-    """{platform: [target line]}, for the platforms whose agent runs backup jobs."""
+    """{platform: [target line]} for the platforms whose agent runs backup jobs, and the
+    targets the gateway stores (any of those platforms' jobs can upload there)."""
     with_agent = set(BackupAgent.objects.values_list('platform_id', flat=True))
     out = defaultdict(list)
     for t in BackupTarget.objects.select_related('platform'):
-        if t.platform_id in with_agent:
+        if t.stored_by == BackupTarget.StoredBy.GATEWAY:
+            out[UPLOADS_KEY].append(f'{t.name}: {t.get_location_display()}' + (
+                f' · keeps {t.keep_days} days, at least the newest {t.keep}' if t.keep_days else ''))
+        elif t.platform_id in with_agent:
             keeps = f' · keeps the newest {t.keep}' if t.keep else ''
             out[f'{t.platform.name} ({t.platform.slug})'].append(
                 f'{t.name}: {t.path} · {t.get_location_display()}{keeps}')
@@ -706,12 +713,14 @@ def set_dependency(
 
 
 def _default_targets(platform):
-    """A new job's targets when none are named: all the platform's, the same machine first."""
+    """A new job's targets when none are named: all the platform's own, the same machine first;
+    for a platform with none (its backups leave it), the targets the gateway stores."""
     order = {BackupTarget.Location.SAME_MACHINE: 0, BackupTarget.Location.HOME: 1, BackupTarget.Location.OFFSITE: 2}
-    rows = sorted(platform.backup_targets.all(), key=lambda t: (order.get(t.location, 9), t.name))
+    rows = list(platform.backup_targets.filter(stored_by=BackupTarget.StoredBy.AGENT)) or \
+        list(BackupTarget.objects.filter(stored_by=BackupTarget.StoredBy.GATEWAY))
     if not rows:
         raise ToolError(f'{platform.name} has no backup target yet: the user adds one on the Backups page.')
-    return [t.pk for t in rows]
+    return [t.pk for t in sorted(rows, key=lambda t: (order.get(t.location, 9), t.name))]
 
 
 def set_backup_job(
@@ -720,9 +729,11 @@ def set_backup_job(
         'The job’s name or slug: updated if the project has a backup job by that name, created otherwise.'),
         max_length=_max(BackupJob, 'name'))],
     kind: Annotated[BackupKind | None, Field(description=(
-        'mysql: a MySQL dump; files: a folder, zipped; sqlite: a SQLite database file. Needed for a new job.'))] = None,
+        'mysql: a MySQL dump; files: a folder, zipped; sqlite: a SQLite database file (through its backup '
+        'API, safe while the app writes); newest: the newest file in a folder, as it is (a dump a cron job '
+        'makes there). Needed for a new job.'))] = None,
     source: Annotated[str | None, Field(description=(
-        'mysql: the database name. files and sqlite: the absolute path, which must be inside the folders the '
+        'mysql: the database name. files, sqlite and newest: the absolute path, which must be inside the folders the '
         'agent may read (its own config on the server says which: outside them, the run fails). Needed for '
         'a new job.'), max_length=_max(BackupJob, 'source'))] = None,
     credentials: Annotated[str | None, Field(description=(
@@ -735,8 +746,9 @@ def set_backup_job(
     environment: Annotated[str | None, Field(description=(
         'The project’s environment it backs up (PROD…); "" for none.'))] = None,
     targets: Annotated[Names, Field(description=(
-        'Targets on the job’s platform, by name, in order: the backup is made in the first, then copied '
-        'to the others. Without them, a new job uses all the platform’s targets, the same machine first.'))] = None,
+        'Targets by name, in order: the job’s platform’s own (the backup is made in the first, then copied '
+        'to the others) and those the gateway stores (uploaded, encrypted). Without them, a new job uses all '
+        'the platform’s own targets, the same machine first, or the gateway’s if it has none.'))] = None,
     frequency: BackupFrequency | None = None,
     hour: Annotated[int | None, Field(ge=0, le=23, description='The hour it runs at, local time (0-23).')] = None,
     excludes: Annotated[Names, Field(description=(

@@ -20,6 +20,9 @@ x-gateway: &gateway
     DJANGO_DEBUG: "False"
     DJANGO_ALLOWED_HOSTS: ${GATEWAY_HOST:?set GATEWAY_HOST in .env}
     DATA_DIR: /data
+    # Where other servers' agents upload their (encrypted) backups: BACKUP_UPLOAD_DIR on the
+    # host, e.g. a NAS share. Only the app writes there.
+    BACKUP_UPLOAD_ROOT: /uploads
   # The owner of ./data on the host, so the files the containers write stay its own.
   user: "${GATEWAY_UID:?set GATEWAY_UID in .env}:${GATEWAY_GID:?set GATEWAY_GID in .env}"
   volumes:
@@ -44,6 +47,9 @@ services:
         mini: ${MINI_DIR:-../mini}
     ports:
       - "127.0.0.1:${GATEWAY_PORT:-8040}:8000"
+    volumes:
+      - ./data:/data
+      - ${BACKUP_UPLOAD_DIR:-./data/uploads}:/uploads
     healthcheck:
       # With the real Host and proto, so neither ALLOWED_HOSTS nor the HTTPS redirect interferes.
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8000/api/health/', headers={'Host': '${GATEWAY_HOST}', 'X-Forwarded-Proto': 'https'}), timeout=3)"]
@@ -60,6 +66,7 @@ services:
     command: ["python", "manage.py", "worker"]
     volumes:
       - ./data:/data
+      - ${BACKUP_UPLOAD_DIR:-./data/uploads}:/uploads:ro
     depends_on:
       app:
         condition: service_healthy
@@ -73,6 +80,9 @@ services:
     profiles: [connector]
     pull_policy: never
     command: ["python", "manage.py", "mcp_serve", "--port", "8000"]
+    volumes:
+      - ./data:/data
+      - ${BACKUP_UPLOAD_DIR:-./data/uploads}:/uploads:ro
     ports:
       - "127.0.0.1:${GATEWAY_MCP_PORT:-8041}:8000"
     depends_on:

@@ -30,4 +30,5 @@ COPY --from=frontend /app/frontend/dist /app/frontend/dist
 
 EXPOSE 8000
 # Config comes from the environment (docker-compose.yml + .env), data from the /data volume.
-CMD ["sh", "-c", "python manage.py migrate --noinput && exec gunicorn gateway.wsgi:application --bind 0.0.0.0:8000 --workers 2 --access-logfile -"]
+# --timeout 300: an agent's upload (backups/uploads.py) can take minutes; the other worker serves the rest.
+CMD ["sh", "-c", "python manage.py migrate --noinput && exec gunicorn gateway.wsgi:application --bind 0.0.0.0:8000 --workers 2 --timeout 300 --access-logfile -"]

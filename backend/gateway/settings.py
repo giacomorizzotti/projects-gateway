@@ -174,6 +174,11 @@ HEALTH_CHECK_MINUTES = float(os.environ.get('HEALTH_CHECK_MINUTES') or 15)
 # catalog platform it describes.
 SCAN_FILE = DATA_DIR / 'scan.json'
 SCAN_PLATFORM = os.environ.get('SCAN_PLATFORM', 'home-server')
+# Backups other servers' agents upload (backups/uploads.py): the gateway stores them, already
+# encrypted, in targets "stored by the gateway" under this folder. In Docker, compose mounts
+# BACKUP_UPLOAD_DIR here. Unset: no uploads.
+BACKUP_UPLOAD_ROOT = os.environ.get('BACKUP_UPLOAD_ROOT', '')
+BACKUP_UPLOAD_MAX_BYTES = int(os.environ.get('BACKUP_UPLOAD_MAX_BYTES') or 2 * 1024 ** 3)
 # Security alerts from that scan (monitoring/local.py, security_attention). SSH_KNOWN_KEYS: the
 # keys allowed to log in, as `ssh-keygen -lf` prints them (SHA256:…); any other key found in an
 # authorized_keys file, or used to log in, is red. SECURITY_SINCE: events before this moment

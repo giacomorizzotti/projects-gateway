@@ -17,7 +17,14 @@ from catalog.models import Environment, Platform, Project
 
 
 class BackupTarget(models.Model):
-    """A folder backups are written to: a local disk, a mounted share like a NAS…"""
+    """A folder backups are written to: a local disk, a mounted share like a NAS… Its platform's
+    agent writes it, or, for a target "stored by the gateway", the gateway itself: any
+    platform's agent uploads there (encrypted), so a server's backups can leave it without
+    any SSH between servers (backups/uploads.py)."""
+
+    class StoredBy(models.TextChoices):
+        AGENT = 'agent', 'Its platform’s agent'
+        GATEWAY = 'gateway', 'The gateway (uploads from any platform)'
 
     class Location(models.TextChoices):
         SAME_MACHINE = 'same_machine', 'Same machine'
@@ -33,6 +40,11 @@ class BackupTarget(models.Model):
     location = models.CharField(max_length=20, choices=Location.choices, default=Location.SAME_MACHINE)
     # Backups of each job kept here: the newest N. 0 keeps everything (deleted by hand).
     keep = models.PositiveIntegerField(default=0)
+    stored_by = models.CharField(max_length=10, choices=StoredBy.choices, default=StoredBy.AGENT)
+    # Gateway targets only: a file goes once it's older than this many days and `keep` newer
+    # ones exist. By age, not by count, so a flood of uploads can't push the good copies out.
+    # 0: never.
+    keep_days = models.PositiveIntegerField(default=0)
     notes = models.TextField(blank=True)
 
     class Meta:
@@ -47,6 +59,9 @@ class BackupJob(models.Model):
         MYSQL = 'mysql', 'MySQL dump'
         FILES = 'files', 'Folder (zip)'
         SQLITE = 'sqlite', 'SQLite database'
+        # A dump something else makes (a cron job on that server): the newest file in a
+        # folder, copied as it is.
+        NEWEST = 'newest', 'Newest file in a folder'
 
     class Frequency(models.TextChoices):
         DAILY = 'daily', 'Every day'
@@ -128,6 +143,16 @@ class BackupRun(models.Model):
 
     def __str__(self):
         return f'{self.job} {self.started_at:%Y-%m-%d %H:%M} {self.status}'
+
+
+class UploadTicket(models.Model):
+    """Leave to upload one run of a job to one gateway target: issued at check-in, only to a
+    job that's due, and used once (only its hash is kept)."""
+
+    job = models.ForeignKey(BackupJob, on_delete=models.CASCADE, related_name='upload_tickets')
+    target = models.ForeignKey(BackupTarget, on_delete=models.CASCADE, related_name='+')
+    token_hash = models.CharField(max_length=64, unique=True)
+    expires_at = models.DateTimeField()
 
 
 class BackupAgent(models.Model):

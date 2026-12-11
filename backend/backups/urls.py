@@ -15,4 +15,5 @@ urlpatterns = [
     path('agent/checkin/', agent_api.checkin),
     path('agent/runs/', agent_api.report_run),
     path('agent/report/', agent_api.report),
+    path('agent/upload/', agent_api.upload),
 ] + router.urls

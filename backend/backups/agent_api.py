@@ -4,8 +4,11 @@ never a user's login. An agent only ever sees its own platform's jobs and target
     POST /api/agent/checkin/   {version, hostname}       → the plan: targets, jobs, which are due
     POST /api/agent/runs/      one run's report           → 201
     POST /api/agent/report/    {disk, usage}              → 204
+    POST /api/agent/upload/?job=&target=&suffix=   an encrypted run → 201 (uploads.py)
 """
+from django.http import JsonResponse
 from django.utils import timezone
+from django.views.decorators.csrf import csrf_exempt
 from rest_framework import serializers
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
@@ -13,8 +16,9 @@ from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
-from .models import BackupAgent, BackupJob, BackupRun
-from .planning import is_due
+from . import uploads
+from .models import BackupAgent, BackupJob, BackupRun, BackupTarget
+from .planning import is_due, max_source_age_hours
 
 KEYWORD = 'Agent'
 
@@ -46,7 +50,13 @@ def agent_view(methods):
 
 
 def _target(t):
-    return {'id': t.id, 'name': t.name, 'path': t.path, 'mount': t.mount, 'keep': t.keep}
+    return {'id': t.id, 'name': t.name, 'path': t.path, 'mount': t.mount, 'keep': t.keep,
+            'stored_by': BackupTarget.StoredBy.AGENT}
+
+
+def _gateway_target(t):
+    # Where the gateway keeps it is none of the agent's business.
+    return {'id': t.id, 'name': t.name, 'stored_by': BackupTarget.StoredBy.GATEWAY}
 
 
 @agent_view(['POST'])
@@ -60,17 +70,23 @@ def checkin(request):
     # what each one keeps in each target. Not one awaiting approval: the agent never hears of it.
     jobs = (BackupJob.objects.filter(platform=agent.platform, approved=True)
             .prefetch_related('job_targets__target'))
-    targets = {t.id: t for t in agent.platform.backup_targets.all()}
+    targets = {t.id: t for t in agent.platform.backup_targets.filter(stored_by=BackupTarget.StoredBy.AGENT)}
+    uploaded = {}
     out = []
     for job in jobs:
         due, requested = is_due(job, agent.last_seen_at)
+        to_gateway = [jt.target for jt in job.job_targets.all() if jt.target.stored_by == BackupTarget.StoredBy.GATEWAY]
+        uploaded.update((t.id, t) for t in to_gateway)
         out.append({
             'id': job.id, 'slug': job.slug, 'name': job.name, 'kind': job.kind, 'source': job.source,
             'credentials': job.credentials, 'excludes': job.excludes, 'folder': job.folder,
             'prefix': job.prefix, 'targets': [jt.target_id for jt in job.job_targets.all()],
-            'due': due, 'requested': requested,
+            'due': due, 'requested': requested, 'max_age_hours': max_source_age_hours(job),
+            # One ticket per gateway target, only for a run that's due: no other upload is taken.
+            'uploads': uploads.issue_tickets(job, to_gateway) if due and to_gateway else [],
         })
-    return Response({'platform': agent.platform.slug, 'targets': [_target(t) for t in targets.values()], 'jobs': out})
+    return Response({'platform': agent.platform.slug, 'jobs': out,
+                     'targets': [_target(t) for t in targets.values()] + [_gateway_target(t) for t in uploaded.values()]})
 
 
 class RunReport(serializers.Serializer):
@@ -114,3 +130,42 @@ def report(request):
     agent.last_seen_at = timezone.now()
     agent.save(update_fields=['disk', 'usage', 'last_seen_at'])
     return Response(status=204)
+
+
+def _id(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+@csrf_exempt
+def upload(request):
+    """One run of a job, encrypted by the agent, into one of its gateway targets. The body is
+    the file itself (not a form), read in chunks: a dump can be large. Plain Django, not DRF,
+    so nothing parses or buffers the body."""
+    if request.method != 'POST':
+        return JsonResponse({'detail': 'POST only.'}, status=405)
+    try:
+        auth = AgentAuthentication().authenticate(request)
+    except AuthenticationFailed as e:
+        return JsonResponse({'detail': str(e.detail)}, status=401)
+    if auth is None:
+        return JsonResponse({'detail': 'An agent token is needed.'}, status=401)
+    agent = auth[1]
+    job = BackupJob.objects.filter(pk=_id(request.GET.get('job')), platform=agent.platform, approved=True).first()
+    target = BackupTarget.objects.filter(pk=_id(request.GET.get('target')),
+                                         stored_by=BackupTarget.StoredBy.GATEWAY).first()
+    if job is None or target is None or not job.job_targets.filter(target=target).exists():
+        return JsonResponse({'detail': 'No such job and gateway target for this agent.'}, status=404)
+    if not uploads.take_ticket(job, target, request.headers.get('X-Upload-Ticket', '')):
+        return JsonResponse({'detail': 'No valid ticket: the gateway takes an upload only for a run that’s due.'},
+                            status=403)
+    try:
+        stored = uploads.store(request, job, target, request.headers.get('X-Content-SHA256', ''),
+                               request.GET.get('suffix', ''))
+    except uploads.UploadError as e:
+        return JsonResponse({'detail': str(e)}, status=e.status)
+    except OSError as e:
+        return JsonResponse({'detail': f'Could not store it: {e.strerror or e}'}, status=500)
+    return JsonResponse(stored, status=201)

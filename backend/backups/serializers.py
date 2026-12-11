@@ -3,6 +3,7 @@ import re
 from rest_framework import serializers
 
 from catalog.serializers import AutoSlugMixin, PlatformBriefSerializer, ProjectBriefSerializer
+from . import uploads
 from .models import BackupJob, BackupRun, BackupTarget, JobTarget
 
 # Re-creatable folders, left out of every zip unless the job says otherwise.
@@ -17,11 +18,12 @@ DATABASE = re.compile(r'^[A-Za-z0-9_$][A-Za-z0-9_$-]*$')
 class BackupTargetSerializer(serializers.ModelSerializer):
     platform_detail = PlatformBriefSerializer(source='platform', read_only=True)
     location_label = serializers.CharField(source='get_location_display', read_only=True)
+    stored_by_label = serializers.CharField(source='get_stored_by_display', read_only=True)
 
     class Meta:
         model = BackupTarget
         fields = ['id', 'platform', 'platform_detail', 'name', 'path', 'mount', 'location', 'location_label',
-                  'keep', 'notes']
+                  'stored_by', 'stored_by_label', 'keep', 'keep_days', 'notes']
 
     def validate_path(self, value):
         if not value.startswith('/') or '..' in value.split('/'):
@@ -33,11 +35,34 @@ class BackupTargetSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError('An absolute path, without "..".')
         return value.rstrip('/')
 
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        get = lambda name, default=None: attrs.get(name, getattr(self.instance, name, default))
+        gateway = get('stored_by') == BackupTarget.StoredBy.GATEWAY
+        errors = {}
+        if self.instance and 'stored_by' in attrs and attrs['stored_by'] != self.instance.stored_by \
+                and self.instance.job_targets.exists():
+            errors['stored_by'] = 'Jobs use it: make a new target instead.'
+        if gateway:
+            if uploads.root() is None:
+                errors['stored_by'] = 'Uploads aren’t set up on this gateway (BACKUP_UPLOAD_ROOT).'
+            elif uploads.inside_root(get('path')) is None:
+                errors['path'] = f'A folder inside the gateway’s upload folder, {uploads.root()}.'
+            if get('mount'):
+                errors['mount'] = 'Not for the gateway: it checks the marker file in its upload folder instead.'
+            if get('keep_days') and not get('keep'):
+                errors['keep'] = 'Keep at least the newest one: age alone must never empty the target.'
+        elif get('keep_days'):
+            errors['keep_days'] = 'Only for targets stored by the gateway.'
+        if errors:
+            raise serializers.ValidationError(errors)
+        return attrs
+
 
 class TargetBriefSerializer(serializers.ModelSerializer):
     class Meta:
         model = BackupTarget
-        fields = ['id', 'name', 'path', 'location']
+        fields = ['id', 'name', 'path', 'location', 'stored_by']
 
 
 class BackupJobSerializer(AutoSlugMixin, serializers.ModelSerializer):
@@ -97,8 +122,10 @@ class BackupJobSerializer(AutoSlugMixin, serializers.ModelSerializer):
             found = {t.id: t for t in BackupTarget.objects.filter(pk__in=target_ids)}
             if not target_ids or len(found) != len(set(target_ids)):
                 errors['target_ids'] = 'At least one target.'
-            elif platform and any(t.platform_id != platform.id for t in found.values()):
-                errors['target_ids'] = 'Targets on the job’s own platform only: its agent writes them.'
+            elif platform and any(t.platform_id != platform.id and t.stored_by != BackupTarget.StoredBy.GATEWAY
+                                  for t in found.values()):
+                errors['target_ids'] = ('Targets on the job’s own platform (its agent writes them), '
+                                        'or stored by the gateway.')
         elif self.instance is None:
             errors['target_ids'] = 'At least one target.'
         if errors:

@@ -51,14 +51,18 @@ watch(() => props.visible, (visible) => {
   placement.copies = ids.slice(1)
 }, { immediate: true })
 
-const platformTargets = computed(() => props.targets.filter(t => t.platform === data.platform))
+// The platform's own targets (its agent writes them), and those the gateway stores (any agent uploads there).
+const platformTargets = computed(() => props.targets.filter(t =>
+  t.stored_by === 'gateway' || t.platform === data.platform))
+const targetLabel = t => (t.stored_by === 'gateway' ? `${t.name} (uploaded, encrypted)` : `${t.name} (${t.path})`)
 const projectEnvironments = computed(() =>
   catalog.projects.find(p => p.id === data.project)?.environments ?? [])
-const sourceLabel = computed(() => ({ mysql: 'Database', files: 'Folder', sqlite: 'Database file' })[data.kind])
+const sourceLabel = computed(() => ({ mysql: 'Database', files: 'Folder', sqlite: 'Database file', newest: 'Folder' })[data.kind])
 const sourceHelp = computed(() => ({
   mysql: 'Its name in MySQL.',
   files: 'Absolute path; inside the agent’s source_roots.',
   sqlite: 'Absolute path to the .sqlite3 file; inside the agent’s source_roots.',
+  newest: 'Absolute path; its newest finished file, as it is (a dump a cron job makes there). Inside the agent’s source_roots.',
 })[data.kind])
 
 async function save() {
@@ -176,14 +180,14 @@ const deleteMessage = computed(() => (props.job
         <Field label="Made in" id="bjf-first" :error="form.errors.value.target_ids">
           <select id="bjf-first" v-model="placement.first" class="w-100">
             <option :value="null" disabled>Choose a target</option>
-            <option v-for="t in platformTargets" :key="t.id" :value="t.id">{{ t.name }} ({{ t.path }})</option>
+            <option v-for="t in platformTargets" :key="t.id" :value="t.id">{{ targetLabel(t) }}</option>
           </select>
         </Field>
       </Box>
       <Box :size="50" class="py-0">
         <Field label="Copied to">
           <label v-for="t in platformTargets.filter(t => t.id !== placement.first)" :key="t.id" class="S block chip">
-            <input type="checkbox" :value="t.id" v-model="placement.copies"> {{ t.name }}
+            <input type="checkbox" :value="t.id" v-model="placement.copies"> {{ targetLabel(t) }}
           </label>
           <span v-if="platformTargets.length < 2" class="S muted-text">No other target on this platform.</span>
         </Field>

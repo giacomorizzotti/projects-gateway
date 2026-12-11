@@ -474,7 +474,7 @@ class BackupToolTests(DemoCatalog):
                                         'platform': 'home-server'}, 'pass its kind, source and platform')
         self.refused('set_backup_job', {'project': 'rental-shop', 'job': 'Shop files', 'kind': 'files',
                                         'source': '/srv/shop', 'platform': 'home-server', 'targets': ['tape']},
-                     'No backup target on Home server is named "tape"')
+                     'No backup target for Home server is named "tape"')
         self.refused('set_backup_job', {'project': 'rental-shop', 'job': 'Shop database', 'kind': 'mysql',
                                         'source': 'shop', 'credentials': 'shop.cnf', 'platform': 'home-server',
                                         'excludes': ['*.log']}, 'files jobs only')

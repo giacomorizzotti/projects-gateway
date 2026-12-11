@@ -39,11 +39,15 @@ How code is written, secured, tested, documented and deployed in your projects, 
 
 A planner in the gateway, and an agent on each server.
 
-- **In the gateway** you define targets (folders) and jobs: a MySQL dump, a folder zip or an SQLite copy, daily, weekly, monthly or yearly at a set hour.
+- **In the gateway** you define targets (folders) and jobs: a MySQL dump, a folder zip, an SQLite copy (through its backup API, safe while the app writes) or the newest file a cron job left in a folder, daily, weekly, monthly or yearly at a set hour.
 - **The agent** is one Python file with no dependencies, run from cron every 15 minutes. It checks in, makes each due backup in the job's first target, verifies it, copies it to the other targets, keeps the newest N where a target says so, and reports every run and the free space left.
 - **"Back up now"** runs a job at the agent's next check-in.
 - **Limits:** the agent's own config file, on its server, sets which folders it may read and write. Nothing the gateway sends can widen them.
 - **Jobs proposed by Claude** (through the connector's `set_backup_job`) wait for your approval on the Backups page. Until you approve one, the agent isn't even told about it.
+- **Off the server, without SSH:** a target can be *stored by the gateway*. Any server's agent then uploads its runs there over HTTPS, so a VPS's backups can land on a NAS at home.
+  - The agent encrypts each file with [age](https://age-encryption.org), to public keys in its own config. The gateway never has the private key, can't change the recipients, and refuses anything that isn't an age file. Keep the private key off the gateway's server, in two places.
+  - The gateway takes an upload only with a one-time ticket, given at check-in to a run that's due. It names the file itself, checks its size and checksum, and writes only while a marker file is in its upload folder, so a dropped share can't fill the local disk.
+  - Old uploads are deleted by age, never below the newest N, so a flood of uploads can't push the good copies out.
 
 ### Claude connector
 
@@ -161,9 +165,15 @@ Optional parts:
   Then list the keys you expect in `SSH_KNOWN_KEYS`. Any other key is red.
 - **Backup agent**:
   1. Copy `deploy/backup_agent.py` to the server. It runs as an installed copy, so editing the repository never changes what runs.
-  2. Write its config file: `gateway`, `token_file`, `source_roots`, `target_roots`, `credentials_dir`, `log_file`.
+  2. Write its config file: `gateway`, `token_file`, `source_roots`, `target_roots`, `credentials_dir`, `log_file`. To upload to targets the gateway stores, also `upload_recipients` (age public keys, `age1…`), and optionally `work_dir` (scratch space) and `age` (the command's path). Install `age` too.
   3. Create its token with `manage.py agent_token <platform-slug>`. It's printed once and stored hashed.
   4. Add the agent to cron every 15 minutes. `--dry-run` shows its plan without running anything.
+  5. Run it as a user of its own, with read access to its `source_roots` only. On a server where something else makes the dumps (a root cron job writing into `/backup`), give it just that folder: it never needs the live databases or Docker.
+- **Backup uploads** (targets stored by the gateway):
+  1. Set `BACKUP_UPLOAD_DIR` to the host folder that receives them, e.g. a NAS share, and put an empty `.projects-gateway-uploads` file in it.
+  2. In the reverse proxy, give `/api/agent/upload/` a larger body limit, with request buffering off (see the nginx example). `BACKUP_UPLOAD_MAX_BYTES` caps one upload (2 GiB by default).
+  3. Make a pair of age keys on your own computer (`age-keygen -o backups.key`). Put the public key in each uploading agent's `upload_recipients`, and keep the private key off the gateway's server, in two safe places. Without it, the uploads can't be restored.
+  4. Add a target stored by the gateway, with a folder under `/uploads`, and pick it in the jobs.
 - **GitHub**: `GITHUB_OWNER`, plus a fine-grained token with read-only metadata access.
 - **Notifications**: a Telegram bot, SMTP, or both. `manage.py notify_test` sends a test message on every channel set up (and prints your Telegram chat ID).
 - **Claude connector**:

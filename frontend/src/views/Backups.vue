@@ -79,6 +79,11 @@ function size(bytes) {
   return `${bytes.toFixed(i ? 1 : 0)} ${units[i]}`
 }
 
+function keeps(t) {
+  if (t.stored_by === 'gateway' && t.keep_days) return `${t.keep_days} days, at least the newest ${t.keep}`
+  return t.keep ? `the newest ${t.keep}` : 'everything'
+}
+
 function schedule(job) {
   return `${job.frequency_label.replace(/ \(.*\)/, '').toLowerCase()} at ${String(job.hour).padStart(2, '0')}:00`
 }
@@ -219,8 +224,11 @@ function saved() {
                   <RouterLink :to="{ name: 'platform', params: { slug: t.platform_detail.slug } }" class="platform-text">{{ t.platform_detail.name }}</RouterLink>
                 </td>
                 <td><code class="XS">{{ t.path }}</code><div v-if="t.mount" class="XS muted-text">must be mounted: {{ t.mount }}</div></td>
-                <td>{{ t.location_label }}</td>
-                <td>{{ t.keep ? `the newest ${t.keep}` : 'everything' }}</td>
+                <td>
+                  {{ t.location_label }}
+                  <div v-if="t.stored_by === 'gateway'" class="XS muted-text">stored by the gateway: uploads, encrypted</div>
+                </td>
+                <td>{{ keeps(t) }}</td>
                 <td>
                   <span v-if="t.disk?.error" class="warning-text">{{ t.disk.error }}</span>
                   <template v-else-if="t.disk?.total">{{ size(t.disk.free) }} of {{ size(t.disk.total) }}</template>
@@ -257,7 +265,8 @@ function saved() {
                    :choices="data?.choices || {}" :defaultExcludes="data?.default_excludes || []"
                    @close="editingJob = null" @saved="saved"/>
     <BackupTargetForm :visible="!!editingTarget" :target="editingTarget?.id ? editingTarget : null"
-                      :locations="data?.choices.locations || []" @close="editingTarget = null" @saved="saved"/>
+                      :locations="data?.choices.locations || []" :stored-by="data?.choices.stored_by || []"
+                      @close="editingTarget = null" @saved="saved"/>
   </Container>
 </template>
 

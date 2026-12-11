@@ -12,9 +12,16 @@ targets, keep only the newest N where a target says so, report every run, then r
 free space and what each job keeps where.
 
 What the gateway can't make it do: it runs only these kinds (a MySQL dump through an
-option file, a folder zip, a SQLite copy), and only on paths under the roots allowed in
-its own config file on this server. Every value from the gateway is checked here again.
-Standard library only.
+option file, a folder zip, a SQLite copy, the newest file a cron job left in a folder), and
+only on paths under the roots allowed in its own config file on this server. Every value
+from the gateway is checked here again. Standard library only, plus the zip, mysqldump and
+age commands where a job needs them.
+
+Uploads: a job may also send each run to a target the gateway stores (how a server's backups
+leave it, with no SSH between servers). The file is encrypted here first, with `age`, to the
+public keys in this config's "upload_recipients": the gateway can't read it, and can't change
+who can. Without recipients, nothing is uploaded. The gateway takes an upload only with the
+one-time ticket its check-in gave for a run that's due.
 
     backup_agent.py --dry-run        # check in and show the plan, run nothing
     backup_agent.py --job SLUG       # run that job now, due or not
@@ -35,16 +42,23 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = '1.0'
+VERSION = '1.1'
 DEFAULT_CONFIG = Path('/home/backups/agent.json')
 NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
 DATABASE = re.compile(r'^[A-Za-z0-9_$][A-Za-z0-9_$-]*$')
-SUFFIX = {'mysql': '_DB_BK_{}.sql.gz', 'files': '_BK_{}.zip', 'sqlite': '_DB_BK_{}.sqlite3.gz'}
+# A newest-file backup keeps the source file's own extension after its stamp.
+SUFFIX = {'mysql': '_DB_BK_{}.sql.gz', 'files': '_BK_{}.zip', 'sqlite': '_DB_BK_{}.sqlite3.gz', 'newest': '_FILE_BK_{}'}
+EXTENSION = {'mysql': '.sql.gz', 'files': '.zip', 'sqlite': '.sqlite3.gz'}
+SOURCE_SUFFIX = re.compile(r'^(\.[A-Za-z0-9]{1,10}){1,4}$')
+AGE_RECIPIENT = re.compile(r'^age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}$')
+SETTLE = 600                     # a file changed in the last 10 minutes may still be being written
 RETRIES, RETRY_WAIT = 3, 10      # talking to the gateway: a home resolver drops lookups now and then
+UPLOAD_TIMEOUT = 300
 
 
 class JobError(Exception):
@@ -67,12 +81,16 @@ def load_config(path):
     return cfg
 
 
-def api(cfg, path, body):
-    headers = {'Authorization': f'Agent {cfg["token"]}', 'Content-Type': 'application/json',
-               'User-Agent': f'projects-gateway-agent/{VERSION}'}
+def gateway_headers(cfg):
+    headers = {'Authorization': f'Agent {cfg["token"]}', 'User-Agent': f'projects-gateway-agent/{VERSION}'}
     if cfg.get('host'):
         # The gateway's local port: say which site, and that the outside leg is HTTPS.
         headers.update({'Host': cfg['host'], 'X-Forwarded-Proto': 'https'})
+    return headers
+
+
+def api(cfg, path, body):
+    headers = {**gateway_headers(cfg), 'Content-Type': 'application/json'}
     request = urllib.request.Request(cfg['gateway'].rstrip('/') + path, data=json.dumps(body).encode(),
                                      headers=headers, method='POST')
     for attempt in range(1, RETRIES + 1):
@@ -111,11 +129,14 @@ def under(path, roots):
 
 
 def checked_targets(job, targets, cfg):
+    """The job's targets on this server (this agent writes them), checked. Not the gateway's."""
     out = []
     for target_id in job['targets']:
         t = targets.get(target_id)
         if t is None:
             raise JobError(f'unknown target {target_id}')
+        if t.get('stored_by') == 'gateway':
+            continue
         folder = job['folder']
         if not folder or folder.startswith('/') or not all(NAME.match(p) for p in folder.split('/')):
             raise JobError(f'folder "{folder}" is not allowed')
@@ -123,9 +144,25 @@ def checked_targets(job, targets, cfg):
         if base is None:
             raise JobError(f'target {t["path"]} is outside this agent\'s target_roots')
         out.append({**t, 'dir': base / folder})
-    if not out:
-        raise JobError('no target')
     return out
+
+
+def gateway_targets(job, targets):
+    """[(target, ticket)] for the job's targets the gateway stores. No ticket: not a due run."""
+    tickets = {u.get('target'): u.get('ticket') for u in job.get('uploads') or []}
+    return [(targets[t], tickets.get(t)) for t in job['targets']
+            if targets.get(t, {}).get('stored_by') == 'gateway']
+
+
+def upload_recipients(cfg):
+    """The age public keys uploads are encrypted to: never upload without them."""
+    recipients = cfg.get('upload_recipients') or []
+    if not recipients:
+        raise JobError('no "upload_recipients" in this agent\'s config: it never uploads a backup unencrypted')
+    for r in recipients:
+        if not isinstance(r, str) or not AGE_RECIPIENT.match(r):
+            raise JobError(f'upload_recipients: "{r}" is not an age public key (age1…)')
+    return recipients
 
 
 def check_job(job, cfg):
@@ -145,7 +182,7 @@ def check_job(job, cfg):
     source = under(job['source'], cfg['source_roots'])
     if source is None:
         raise JobError(f'{job["source"]} is outside this agent\'s source_roots')
-    if job['kind'] == 'files' and not source.is_dir():
+    if job['kind'] in ('files', 'newest') and not source.is_dir():
         raise JobError(f'source folder {source} does not exist')
     if job['kind'] == 'sqlite' and not source.is_file():
         raise JobError(f'database file {source} does not exist')
@@ -211,6 +248,76 @@ def make_sqlite(source, tmp):
             shutil.copyfileobj(f, out)
 
 
+def pick_newest(folder, max_age_hours=None, now=None):
+    """The newest finished file directly in `folder`: not a symlink, not hidden, not a part
+    file, unchanged for SETTLE seconds. Too old means whatever makes them has stopped."""
+    now = now or time.time()
+    files = []
+    for p in folder.iterdir():
+        if p.is_symlink() or not p.is_file() or p.name.startswith('.') or p.name.endswith(('.part', '.tmp')):
+            continue
+        mtime = p.stat().st_mtime
+        if now - mtime >= SETTLE:
+            files.append((mtime, p))
+    if not files:
+        raise JobError(f'no finished file in {folder}')
+    mtime, newest = max(files)
+    if max_age_hours and now - mtime > max_age_hours * 3600:
+        raise JobError(f'the newest file in {folder}, {newest.name}, is from '
+                       f'{datetime.fromtimestamp(mtime):%Y-%m-%d %H:%M}: is whatever makes them still running?')
+    return newest
+
+
+def file_suffix(path):
+    """The extension a newest-file backup keeps (.sql.gz…), or ''."""
+    for n in (3, 2, 1):
+        suffix = ''.join(path.suffixes[-n:])
+        if SOURCE_SUFFIX.match(suffix):
+            return suffix
+    return ''
+
+
+def encrypt(cfg, src, out):
+    args = [cfg.get('age', 'age')]
+    for r in upload_recipients(cfg):
+        args += ['-r', r]
+    args += ['-o', str(out), str(src)]
+    try:
+        with tempfile.TemporaryFile() as err:
+            code = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=err).returncode
+            if code != 0:
+                raise JobError(f'age failed (exit {code}): {stderr_tail(err)}')
+    except FileNotFoundError:
+        raise JobError(f'{args[0]} is not installed (apt install age)')
+
+
+def send(cfg, job, target, ticket, path, extension):
+    """Encrypt `path` to this agent's recipients and upload it with the run's ticket."""
+    if not ticket:
+        raise JobError('no upload ticket: the gateway gives one only to a run that\'s due ("Back up now")')
+    with tempfile.TemporaryDirectory(prefix='backup-upload-', dir=cfg.get('work_dir')) as work:
+        sealed = Path(work) / (path.name + '.age')
+        encrypt(cfg, path, sealed)
+        size = sealed.stat().st_size
+        query = urllib.parse.urlencode({'job': job['id'], 'target': target['id'], 'suffix': extension})
+        headers = {**gateway_headers(cfg), 'Content-Type': 'application/octet-stream', 'Content-Length': str(size),
+                   'X-Upload-Ticket': ticket, 'X-Content-SHA256': sha256(sealed)}
+        with sealed.open('rb') as body:
+            request = urllib.request.Request(f'{cfg["gateway"].rstrip("/")}/api/agent/upload/?{query}',
+                                             data=body, headers=headers, method='POST')
+            try:
+                with urllib.request.urlopen(request, timeout=UPLOAD_TIMEOUT) as resp:
+                    return json.loads(resp.read().decode())
+            except urllib.error.HTTPError as e:
+                try:
+                    detail = json.loads(e.read().decode()).get('detail', '')
+                except ValueError:
+                    detail = ''
+                raise JobError(f'the gateway refused the upload ({e.code}): {detail}'[:300])
+            except (urllib.error.URLError, OSError) as e:
+                raise JobError(f'the upload failed: {getattr(e, "reason", e)}')
+
+
 def sha256(path):
     h = hashlib.sha256()
     with open(path, 'rb') as f:
@@ -228,20 +335,37 @@ def human(n):
 
 
 def run_job(job, targets, cfg, log):
-    """Make, check, copy, prune. Returns the run report."""
+    """Make, check, copy, upload, prune. Returns the run report."""
     started = datetime.now(timezone.utc)
     report = {'job': job['id'], 'started_at': started.isoformat(), 'requested': job.get('requested', False),
               'files': [], 'error': ''}
+    work = None
     try:
         source = check_job(job, cfg)
         places = checked_targets(job, targets, cfg)
-        first = places[0]
-        if not mounted(first):
-            raise JobError(f'{first["mount"]} is not mounted')
-        first['dir'].mkdir(parents=True, exist_ok=True)
+        sends = gateway_targets(job, targets)
+        if not places and not sends:
+            raise JobError('no target')
+        if sends:
+            upload_recipients(cfg)          # before making anything: never an unencrypted upload
         stamp = datetime.now().strftime('%Y%m%d%H%M%S')
-        name = job['prefix'] + SUFFIX[job['kind']].format(stamp)
-        dest = first['dir'] / name
+        if job['kind'] == 'newest':
+            picked = pick_newest(source, job.get('max_age_hours'))
+            extension = file_suffix(picked)
+        else:
+            picked, extension = None, EXTENSION[job['kind']]
+        name = job['prefix'] + SUFFIX[job['kind']].format(stamp) + (extension if job['kind'] == 'newest' else '')
+        if places:
+            first = places[0]
+            if not mounted(first):
+                raise JobError(f'{first["mount"]} is not mounted')
+            first['dir'].mkdir(parents=True, exist_ok=True)
+            made_in = first['dir']
+        else:
+            # Only uploads: made in a scratch folder, gone once sent.
+            work = Path(tempfile.mkdtemp(prefix='backup-', dir=cfg.get('work_dir')))
+            made_in = work
+        dest = made_in / name
         # zip adds ".zip" to a name without it: the part file keeps the extension.
         tmp = dest.with_name(name.replace('.zip', '.part.zip') if job['kind'] == 'files' else name + '.part')
         tmp.unlink(missing_ok=True)
@@ -250,15 +374,20 @@ def run_job(job, targets, cfg, log):
                 make_mysql(source, job['source'], tmp)
             elif job['kind'] == 'files':
                 make_zip(source, job.get('excludes') or [], tmp)
-            else:
+            elif job['kind'] == 'sqlite':
                 make_sqlite(source, tmp)
+            else:
+                shutil.copyfile(picked, tmp)
             os.replace(tmp, dest)
         finally:
             tmp.unlink(missing_ok=True)
         size = dest.stat().st_size
         report.update(size=size, sha256=sha256(dest))
-        report['files'].append({'target': first['id'], 'path': str(dest), 'ok': True})
-        log(f'OK   {first["name"]}: {dest} ({human(size)})')
+        if picked is not None:
+            log(f'     {job["slug"]}: the newest file is {picked}')
+        if places:
+            report['files'].append({'target': first['id'], 'path': str(dest), 'ok': True})
+            log(f'OK   {first["name"]}: {dest} ({human(size)})')
         for place in places[1:]:
             copy = place['dir'] / name
             try:
@@ -283,12 +412,25 @@ def run_job(job, targets, cfg, log):
             except (JobError, OSError) as e:
                 report['files'].append({'target': place['id'], 'path': str(copy), 'ok': False, 'error': str(e)})
                 log(f'FAIL {place["name"]}: {copy}: {e}')
+        for target, ticket in sends:
+            try:
+                stored = send(cfg, job, target, ticket, dest, extension)
+                report['files'].append({'target': target['id'], 'path': stored.get('path', ''), 'ok': True})
+                log(f'OK   {target["name"]} (uploaded, encrypted): {stored.get("path", "")}')
+            except (JobError, OSError, ValueError) as e:
+                report['files'].append({'target': target['id'], 'path': '', 'ok': False, 'error': str(e)})
+                log(f'FAIL {target["name"]} (upload): {e}')
         for place in places:
             prune(job, place, log)
         report['status'] = 'ok' if all(f['ok'] for f in report['files']) else 'partial'
+        if not any(f['ok'] for f in report['files']):
+            report.update(status='failed', error='; '.join(f.get('error', '') for f in report['files'])[:2000])
     except (JobError, OSError, sqlite3.Error, subprocess.SubprocessError) as e:
         report.update(status='failed', error=str(e)[:2000])
         log(f'FAIL {job["slug"]}: {e}')
+    finally:
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
     report['finished_at'] = datetime.now(timezone.utc).isoformat()
     return report
 
@@ -314,7 +456,8 @@ def prune(job, place, log):
 # ---- Reports ----
 
 def disk_and_usage(plan, cfg):
-    targets = {t['id']: t for t in plan['targets']}
+    """Space and what each job keeps, on this server's targets (the gateway measures its own)."""
+    targets = {t['id']: t for t in plan['targets'] if t.get('stored_by', 'agent') != 'gateway'}
     disk = {}
     for t in targets.values():
         if not mounted(t):
@@ -371,7 +514,10 @@ def main():
             try:
                 check_job(job, cfg)
                 checked_targets(job, targets, cfg)
-                problem = ''
+                sends = gateway_targets(job, targets)
+                if sends:
+                    upload_recipients(cfg)
+                problem = f'  (uploads to {", ".join(t["name"] for t, _ in sends)})' if sends else ''
             except (JobError, OSError) as e:
                 problem = f'  ← {e}'
             print(f'{mark} {job["slug"]:24} {job["kind"]:6} {job["source"]}{problem}')

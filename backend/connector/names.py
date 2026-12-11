@@ -9,10 +9,11 @@ Technologies and clients that don't exist yet are created on the spot, as the we
 repositories too, when given by a remote URL or a local path. Platforms, groups, services and
 repository hostings must exist: they're created in the web app.
 """
+from django.db.models import Q
 from mcp.server.mcpserver.exceptions import ToolError
 from rest_framework import serializers as drf
 
-from backups.models import BackupJob
+from backups.models import BackupJob, BackupTarget
 from catalog.github import parse_remote
 from catalog.models import (Client, Platform, Project, ProjectGroup, Repository, RepositoryHosting, Service,
                             Technology)
@@ -121,9 +122,10 @@ def backup_job(project_obj, value, required=True):
 
 
 def backup_targets(platform_obj, values):
-    """The platform's backup targets with those names, in that order."""
-    rows = list(platform_obj.backup_targets.all())
-    return [pick(rows, value, f'backup target on {platform_obj.name}') for value in values]
+    """Backup targets by name, in that order: the platform's own, or those the gateway stores."""
+    rows = list(BackupTarget.objects.filter(Q(platform=platform_obj, stored_by=BackupTarget.StoredBy.AGENT)
+                                            | Q(stored_by=BackupTarget.StoredBy.GATEWAY)))
+    return [pick(rows, value, f'backup target for {platform_obj.name}') for value in values]
 
 
 def client(value):

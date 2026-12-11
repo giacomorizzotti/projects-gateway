@@ -4,7 +4,7 @@ from rest_framework import viewsets
 from rest_framework.decorators import action, api_view
 from rest_framework.response import Response
 
-from . import planning
+from . import planning, uploads
 from .models import BackupAgent, BackupJob, BackupRun, BackupTarget, JobTarget
 from .serializers import DEFAULT_EXCLUDES, BackupJobSerializer, BackupRunSerializer, BackupTargetSerializer
 
@@ -53,6 +53,18 @@ class BackupRunViewSet(viewsets.ReadOnlyModelViewSet):
     filterset_fields = ['job', 'status']
 
 
+def _gateway_usage(job, gateway_targets):
+    """What the gateway keeps of the job in its own targets, as the agents report theirs."""
+    ids = {jt.target_id for jt in job.job_targets.all()}
+    out = {}
+    for target in gateway_targets:
+        if target.id in ids:
+            used = uploads.usage(job, target)
+            if used:
+                out[str(target.id)] = used
+    return out
+
+
 def _local(dt):
     return timezone.localtime(dt) if dt else None
 
@@ -69,6 +81,7 @@ def overview(request):
         last.setdefault(run.job_id, run)
         if run.status == BackupRun.Status.OK:
             last_ok.setdefault(run.job_id, run)
+    gateway_targets = [t for t in BackupTarget.objects.all() if t.stored_by == BackupTarget.StoredBy.GATEWAY]
     job_rows = []
     for job in jobs:
         latest = last.get(job.id)
@@ -83,19 +96,21 @@ def overview(request):
             'due': due,
             'waiting': bool(job.requested_at and (latest is None or latest.started_at < job.requested_at)),
             'problem': {'severity': problem[0], 'text': problem[1]} if problem else None,
-            'usage': (agent.usage.get(str(job.id)) if agent else None) or {},
+            'usage': {**((agent.usage.get(str(job.id)) if agent else None) or {}), **_gateway_usage(job, gateway_targets)},
         })
     targets = []
     for target in BackupTarget.objects.select_related('platform'):
         agent = agents.get(target.platform_id)
-        targets.append({**BackupTargetSerializer(target).data,
-                        'disk': (agent.disk.get(str(target.id)) if agent else None)})
+        disk = (uploads.space(target) if target.stored_by == BackupTarget.StoredBy.GATEWAY
+                else (agent.disk.get(str(target.id)) if agent else None))
+        targets.append({**BackupTargetSerializer(target).data, 'disk': disk})
     runs = BackupRun.objects.select_related('job')[:RECENT_RUNS]
     return Response({
         'choices': {
             'kinds': [{'value': v, 'label': l} for v, l in BackupJob.Kind.choices],
             'frequencies': [{'value': v, 'label': l} for v, l in BackupJob.Frequency.choices],
             'locations': [{'value': v, 'label': l} for v, l in BackupTarget.Location.choices],
+            'stored_by': [{'value': v, 'label': l} for v, l in BackupTarget.StoredBy.choices],
         },
         'default_excludes': DEFAULT_EXCLUDES,
         'agents': [{

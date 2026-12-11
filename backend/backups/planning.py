@@ -19,6 +19,14 @@ LOW_SPACE = 0.10                        # warn under 10% free…
 LOW_SPACE_BYTES = 5 * 1024 ** 3         # …or under 5 GB
 
 
+# A "newest file" job refuses a file older than this: the cron job making the dumps has stopped.
+MAX_SOURCE_AGE_HOURS = {F.DAILY: 36, F.WEEKLY: 8 * 24, F.MONTHLY: 32 * 24, F.YEARLY: 367 * 24}
+
+
+def max_source_age_hours(job):
+    return MAX_SOURCE_AGE_HOURS[job.frequency]
+
+
 def _shift(at, frequency, steps):
     """`at` moved by `steps` periods of `frequency` (negative: back)."""
     if frequency == F.DAILY:
