@@ -5,6 +5,7 @@ import LoginView from '@/mini/views/LoginView.vue'
 import Callback from '@/views/Callback.vue'
 import Dashboard from '@/views/Dashboard.vue'
 import ProjectDetail from '@/views/ProjectDetail.vue'
+import ProjectDoc from '@/views/ProjectDoc.vue'
 import Platforms from '@/views/Platforms.vue'
 import PlatformDetail from '@/views/PlatformDetail.vue'
 import Repositories from '@/views/Repositories.vue'
@@ -21,6 +22,7 @@ const router = createRouter({
   routes: [
     { path: '/', name: 'dashboard', component: Dashboard },
     { path: '/projects/:slug', name: 'project', component: ProjectDetail, props: true },
+    { path: '/projects/:slug/docs/:doc', name: 'project-doc', component: ProjectDoc, props: true },
     { path: '/platforms', name: 'platforms', component: Platforms },
     { path: '/platforms/:slug', name: 'platform', component: PlatformDetail, props: true },
     { path: '/repositories', name: 'repositories', component: Repositories },

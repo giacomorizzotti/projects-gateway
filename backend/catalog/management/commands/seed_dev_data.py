@@ -5,8 +5,9 @@
 Everything in the dev database is replaced by seed/demo.yaml (through import_inventory) plus
 live status made up around it: health checks (one site down, one failing, one certificate
 about to expire), the host scan (repos with changes or unpushed commits, nginx sites, a failed
-unit), domains near their expiry, backup jobs and runs (one failed). Every page and kind of
-"needs attention" item has something to show, and nothing comes from the real catalog.
+unit), domains near their expiry, backup jobs and runs (one failed), a project doc. Every page
+and kind of "needs attention" item has something to show, and nothing comes from the real
+catalog.
 
 The logins are kept (the users already in the dev database), so you can still sign in; on a
 new database, --user adds yours (your auth-server username). The project groups, technology
@@ -34,6 +35,7 @@ from catalog.management.commands.refresh_dev_db import dev_database
 from catalog.models import Client, Environment, Platform, Project, Repository, Service
 from domains.models import Domain
 from monitoring.models import CheckEvent, LocalScan, MonitorState, UrlCheck
+from projectdocs.models import ProjectDoc
 
 DEMO = settings.REPO_DIR / 'seed' / 'demo.yaml'
 # The demo's home server: after the import it takes the slug the host scan describes
@@ -84,6 +86,7 @@ class Command(BaseCommand):
             self.scan(now)
             self.domains(now)
             self.backups(now)
+            self.docs()
         if options['verbosity']:
             self.stdout.write(self.style.SUCCESS(
                 f'{target} now holds the demo catalog: {Project.objects.count()} projects, '
@@ -198,6 +201,20 @@ class Command(BaseCommand):
                 notes=notes)
             if name == 'demo-ui.example':
                 domain.projects.add(Project.objects.get(slug='demo-ui'))
+
+    def docs(self):
+        """A runbook for the rental shop, so its Docs box and the doc page have something to show."""
+        ProjectDoc.objects.create(
+            project=Project.objects.get(slug='rental-shop'), title='Deploy runbook', slug='deploy-runbook', position=1,
+            body='# Deploy runbook\n\n'
+                 '### PROD\n\n'
+                 '1. Merge `develop` into `main`.\n'
+                 '2. On the VPS: `git pull`, then `docker compose up -d --build`.\n'
+                 '3. Open the shop and place a test booking.\n\n'
+                 '### If it goes wrong\n\n'
+                 '- `docker compose logs -f app` shows why.\n'
+                 '- Roll back with `git checkout <previous tag>` and build again.\n\n'
+                 'The payment keys live in the server\'s `.env`, never here.\n')
 
     def backups(self, now):
         """The home server's agent, a disk, three jobs: two fine, one whose last run failed."""

@@ -216,7 +216,7 @@ class ToolListTests(DemoCatalog):
             async with Client(self.server) as client:
                 return (await client.list_tools()).tools
         tools = async_to_sync(run)()
-        self.assertEqual(len(tools), 10)
+        self.assertEqual(len(tools), 12)
         for tool in tools:
             self.assertTrue(tool.title)
             self.assertTrue(tool.annotations.read_only_hint or tool.annotations.destructive_hint is not None, tool.name)
@@ -488,6 +488,33 @@ class BackupToolTests(DemoCatalog):
         self.refused('set_backup_job', {'project': 'rental-shop', 'job': 'blog-files', 'notes': 'x'},
                      'belongs to no project')
         self.assertEqual(other.notes, '')
+
+
+class DocToolTests(DemoCatalog):
+    def test_write_list_read_and_replace(self):
+        data = self.ok('set_project_doc', {'project': 'rental-shop', 'doc': 'Deploy runbook', 'body': '1. Pull\n2. Build'})
+        self.assertEqual((data['result'], data['doc']), ('created', 'Deploy runbook (deploy-runbook)'))
+        change = CatalogChange.objects.get()
+        self.assertEqual((change.target, change.label), ('doc', 'Deploy runbook'))
+        self.assertTrue(self.ok('get_project', {'project': 'rental-shop'})['docs'][0].startswith('Deploy runbook (deploy-runbook)'))
+        text = self.call('get_project_doc', {'project': 'rental-shop', 'doc': 'deploy-runbook'}).content[0].text
+        self.assertIn('a doc of Rental shop (rental-shop)', text)
+        self.assertIn('1. Pull\n2. Build', text)
+        long = 'x' * 1000
+        replaced = self.ok('set_project_doc', {'project': 'rental-shop', 'doc': 'Deploy runbook', 'body': long,
+                                               'rename': 'Deploying'})
+        self.assertEqual((replaced['result'], replaced['doc']), ('updated', 'Deploying (deploy-runbook)'))
+        body = next(f for f in replaced['changed'] if f['field'] == 'body')
+        self.assertTrue(body['after'].endswith('(1000 characters)'))              # cut short in the answer…
+        self.assertEqual(CatalogChange.objects.latest('at').fields[-1]['after'], long)  # …kept whole in the log
+        self.assertEqual(self.ok('set_project_doc', {'project': 'rental-shop', 'doc': 'Deploying',
+                                                     'body': long})['result'], 'unchanged')
+
+    def test_refusals(self):
+        self.refused('get_project_doc', {'project': 'rental-shop', 'doc': 'Nope'}, 'has no doc named "Nope"')
+        self.refused('set_project_doc', {'project': 'rental-shop', 'doc': 'Keys',
+                                         'body': 'gh' + 'p_' + 'a1B2c3D4e5' * 4}, 'Nothing was saved')
+        self.assertFalse(CatalogChange.objects.exists())
 
 
 class FakeVerifier:

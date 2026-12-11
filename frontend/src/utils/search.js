@@ -1,7 +1,8 @@
 // The search behind Ctrl+K: everything the gateway knows, as entries, and how they rank.
 //
-// It's all in the browser already (the catalog store and the status, plus the standards and the
-// backups, read when the palette opens), so it searches as you type, with no requests.
+// It's all in the browser already (the catalog store and the status, plus the standards, the
+// backups and the projects' docs, read when the palette opens), so it searches as you type, with
+// no requests.
 //
 // An entry: { key, kind, label, detail, badge, to, filter, fields: [{ label, text, context }] }.
 // fields[0] is its name. Every word typed must be found in some field; accents and case don't
@@ -23,6 +24,7 @@ export const KINDS = [
   { key: 'technology', label: 'Technologies' },
   { key: 'client', label: 'Clients' },
   { key: 'standard', label: 'Standards' },
+  { key: 'doc', label: 'Docs' },
   { key: 'backup', label: 'Backups' },
   { key: 'page', label: 'Pages' },
 ]
@@ -46,7 +48,7 @@ const field = (label, text, context = false) => ({ label, text: Array.isArray(te
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`
 
 /** Every searchable thing, from what the stores hold. */
-export function buildEntries({ catalog, attention = [], standards = [], backups = [] }) {
+export function buildEntries({ catalog, attention = [], standards = [], backups = [], docs = [] }) {
   const out = []
   const add = entry => out.push({ ...entry, folded: entry.fields.map(f => fold(f.text)) })
 
@@ -117,6 +119,13 @@ export function buildEntries({ catalog, attention = [], standards = [], backups 
   for (const s of standards) {
     add({ key: `standard-${s.id}`, kind: 'standard', label: s.title, to: { name: 'standards', hash: `#${s.slug}` },
           detail: s.summary, fields: [field('name', s.title), field('summary', s.summary), field('text', s.body)] })
+  }
+
+  for (const d of docs) {
+    const project = d.project_detail
+    add({ key: `doc-${d.id}`, kind: 'doc', label: d.title,
+          to: { name: 'project-doc', params: { slug: project.slug, doc: d.slug } }, detail: project.name,
+          fields: [field('name', d.title), field('text', d.body), field('project', project.name, true)] })
   }
 
   for (const j of backups) {

@@ -1,5 +1,5 @@
-"""The connector's tools: four reads and six writes over the catalog, the backup jobs and the
-coding standards.
+"""The connector's tools: five reads and seven writes over the catalog, the project docs, the
+backup jobs and the coding standards.
 
 Plain synchronous functions on the ORM (server.py runs them in Django's thread). Every argument
 names things by slug or name (names.py), and nothing a tool returns carries a database id:
@@ -37,6 +37,8 @@ from catalog.serializers import (DependencySerializer, EnvironmentSerializer, Pr
                                  RepositorySerializer)
 from domains.models import Domain
 from monitoring import attention
+from projectdocs.models import MAX_BODY, ProjectDoc
+from projectdocs.serializers import ProjectDocSerializer
 from monitoring.models import UrlCheck
 from standards import text as standards_text
 from standards.models import ProjectFacts, sections_for
@@ -199,7 +201,8 @@ def get_project(project: ProjectName) -> dict[str, Any]:
     """Everything about one project: its environments (URLs, platform, path, runtime, deploy,
     and each URL's live status), repositories, technologies, what it depends on and how it
     includes it (via, version, reference), what depends on it, services, links, domains, its
-    backup jobs (what, when, where to, whether approved, the last run), what needs attention,
+    docs (get_project_doc reads one), its backup jobs (what, when, where to, whether approved,
+    the last run), what needs attention,
     its latest changes, and the titles of the coding standards for it (get_standards has their
     text)."""
     p = names.project(project)
@@ -259,6 +262,7 @@ def get_project(project: ProjectName) -> dict[str, Any]:
         'links': [{'label': link.label, 'url': link.url} for link in p.links.all()],
         'domains': [_compact({'name': d.name, 'expires': d.expires_on.isoformat() if d.expires_on else None,
                               'auto_renew': d.auto_renew}) for d in domains],
+        'docs': [f'{d.title} ({d.slug}), updated {timezone.localtime(d.updated_at):%Y-%m-%d}' for d in p.docs.all()],
         'backups': [_backup_job(j) for j in p.backup_jobs.select_related('platform', 'environment')],
         'needs_attention': [_compact({'severity': i['severity'], 'title': i['title'], 'detail': i['detail']})
                             for i in attention.items() if (i['project'] or {}).get('slug') == p.slug],
@@ -293,6 +297,18 @@ def get_standards(
             unknown.append(value.strip())
     p = names.project(project) if project else None
     return _markdown(standards_text.for_project(p, known, unknown))
+
+
+def get_project_doc(
+    project: ProjectName,
+    doc: Annotated[str, Field(description='The doc’s title or slug (get_project lists them).')],
+) -> TextContent:
+    """One of a project's docs, in Markdown: its runbook, architecture, decisions… whatever
+    the user keeps there, longer than the project's notes."""
+    p = names.project(project)
+    d = names.project_doc(p, doc)
+    head = f'_“{d.title}”, a doc of {p.name} ({p.slug}). Updated {timezone.localtime(d.updated_at):%Y-%m-%d}._'
+    return _markdown(f'{head}\n\n{d.body}' if d.body else f'{head}\n\n(empty)')
 
 
 def _markdown(text):
@@ -388,6 +404,11 @@ def repository_snapshot(r):
     hosting = RepositoryHosting.objects.filter(slug=r.hosting).first()
     return {'name': r.name, 'hosting': hosting.name if hosting else r.hosting, 'remote': r.remote_url,
             'local_path': r.local_path, 'private': r.private, 'notes': r.notes}
+
+
+def doc_snapshot(d):
+    d = ProjectDoc.objects.get(pk=d.pk)
+    return {'title': d.title, 'body': d.body}
 
 
 def backup_job_snapshot(j):
@@ -843,3 +864,43 @@ def set_backup_job(
     result = action if fields else ('backup requested' if run_now else 'unchanged')
     return {'result': result, 'project': f'{p.name} ({p.slug})', 'job': f'{saved.name} ({saved.slug})',
             'approved': saved.approved, 'changed': fields, **({'next': ' '.join(steps)} if steps else {})}
+
+
+def set_project_doc(
+    project: ProjectName,
+    doc: Annotated[str, Field(description=(
+        'The doc’s title or slug: replaced if the project has a doc by that name, created with this '
+        'title otherwise.'), max_length=_max(ProjectDoc, 'title'))],
+    body: Annotated[str, Field(description=(
+        'Its whole text, in Markdown: it replaces the current one, so read it first with '
+        'get_project_doc and change only what you mean to. Never secrets: say where they live.'),
+        max_length=MAX_BODY)],
+    rename: Annotated[str | None, Field(description='A new title for it.',
+                                        max_length=_max(ProjectDoc, 'title'))] = None,
+) -> dict[str, Any]:
+    """Create one of a project's docs, or replace its text: the place for documentation longer
+    than the project's notes (a runbook, the architecture, decisions…). Keep it in step with
+    the code. The change log keeps the text before and after; docs are deleted only in the web
+    app."""
+    p = names.project(project)
+    existing = names.project_doc(p, doc, required=False)
+    with transaction.atomic():
+        before = doc_snapshot(existing) if existing else None
+        payload = {'body': body}
+        if existing is None:
+            payload.update(project=p.pk, title=(rename or doc).strip())
+        elif rename is not None:
+            payload['title'] = rename
+        saved = _save(ProjectDocSerializer(existing, data=payload, partial=existing is not None))
+        action = CatalogChange.Action.UPDATED if before else CatalogChange.Action.CREATED
+        fields = _record(action, CatalogChange.Target.DOC, p, saved.title, before, doc_snapshot(saved))
+    result = action if fields else 'unchanged'
+    return {'result': result, 'project': f'{p.name} ({p.slug})', 'doc': f'{saved.title} ({saved.slug})',
+            'changed': [{**f, 'before': _gist(f['before']), 'after': _gist(f['after'])} for f in fields]}
+
+
+def _gist(value, limit=300):
+    """A long text cut short for the tool's answer: the change log keeps all of it."""
+    if isinstance(value, str) and len(value) > limit:
+        return f'{value[:limit]}… ({len(value)} characters)'
+    return value

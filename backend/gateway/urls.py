@@ -11,6 +11,7 @@ urlpatterns = [
     path('api/', include('backups.urls')),
     path('api/', include('domains.urls')),
     path('api/', include('standards.urls')),
+    path('api/', include('projectdocs.urls')),
 ]
 
 if settings.DEBUG:

@@ -51,6 +51,10 @@ and after.
 Never write secrets into it (passwords, keys, tokens, .env values): say where they live \
 instead.
 
+Projects can have docs: Markdown documents longer than their notes (a runbook, the \
+architecture, decisions). get_project lists them and get_project_doc reads one. When your work \
+changes what a doc says, update it with set_project_doc in the same piece of work.
+
 Backups: get_project lists a project's backup jobs and their last runs; get_catalog lists the \
 platforms whose backup agent runs jobs, with their targets. After you set up a database or a \
 folder worth keeping on such a platform, propose a job with set_backup_job. A new job waits \
@@ -73,12 +77,14 @@ TOOLS = [
     (tools.search, 'Search', READ_ONLY),
     (tools.get_project, 'Get project', READ_ONLY),
     (tools.get_standards, 'Get coding standards', READ_ONLY),
+    (tools.get_project_doc, 'Get project doc', READ_ONLY),
     (tools.create_project, 'Create project', CREATE),
     (tools.update_project, 'Update project', UPDATE),
     (tools.update_repository, 'Update repository', UPDATE),
     (tools.set_environment, 'Set environment', UPDATE),
     (tools.set_dependency, 'Set dependency', UPDATE),
     (tools.set_backup_job, 'Propose or change a backup job', UPDATE),
+    (tools.set_project_doc, 'Set project doc', UPDATE),
 ]
 # What Claude asks the provider for, as the web app does: `profile` carries the username claim.
 SCOPES = oidc.SCOPE.split()

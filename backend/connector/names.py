@@ -121,6 +121,17 @@ def backup_job(project_obj, value, required=True):
     return None
 
 
+def project_doc(project_obj, value, required=True):
+    """The project's doc with that slug or title, or None (when not `required`)."""
+    rows = list(project_obj.docs.all())
+    text = _fold(value)
+    found = next((row for row in rows if row.slug.casefold() == text or _fold(row.title) == text), None)
+    if found or not required:
+        return found
+    have = ', '.join(_describe(row) for row in rows) or 'none'
+    raise ToolError(f'{project_obj.name} has no doc named "{value}". Its docs: {have}.')
+
+
 def backup_targets(platform_obj, values):
     """Backup targets by name, in that order: the platform's own, or those the gateway stores."""
     rows = list(BackupTarget.objects.filter(Q(platform=platform_obj, stored_by=BackupTarget.StoredBy.AGENT)

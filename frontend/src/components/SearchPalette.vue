@@ -21,22 +21,24 @@ const filters = useDashboardFilters()
 const visible = ref(false)
 const query = ref('')
 
-// The standards and the backup jobs aren't in the catalog store: read when the palette opens,
-// at most once a minute. If one can't be read, the search goes on without it.
+// The standards, the backup jobs and the docs aren't in the catalog store: read when the palette
+// opens, at most once a minute. If one can't be read, the search goes on without it.
 const EXTRAS_MAX_AGE = 60_000
 const standards = ref([])
 const backups = ref([])
+const docs = ref([])
 let extrasAt = 0
 async function loadExtras() {
   if (Date.now() - extrasAt < EXTRAS_MAX_AGE) return
   extrasAt = Date.now()
-  const [s, b] = await Promise.allSettled([api('standards/'), api('backups/')])
+  const [s, b, d] = await Promise.allSettled([api('standards/'), api('backups/'), api('project-docs/')])
   if (s.status === 'fulfilled') standards.value = s.value
   if (b.status === 'fulfilled') backups.value = b.value.jobs
+  if (d.status === 'fulfilled') docs.value = d.value
 }
 
 const entries = computed(() => buildEntries({
-  catalog, attention: status.attention, standards: standards.value, backups: backups.value,
+  catalog, attention: status.attention, standards: standards.value, backups: backups.value, docs: docs.value,
 }))
 const groups = computed(() => (query.value.trim() ? search(entries.value, query.value) : startingGroups(entries.value)))
 
@@ -72,7 +74,7 @@ defineExpose({ open })
 
 <template>
   <CommandPalette :visible="visible" v-model="query" :groups="groups"
-                  placeholder="Search projects, URLs, paths, platforms, services, standards…"
+                  placeholder="Search projects, URLs, paths, platforms, services, standards, docs…"
                   empty-text="Nothing matches." :footer="footer"
                   @select="select" @close="close"/>
 </template>

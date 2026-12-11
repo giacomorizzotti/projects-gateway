@@ -346,6 +346,7 @@ class CatalogChange(models.Model):
         DEPENDENCY = 'dependency', 'Dependency'
         REPOSITORY = 'repository', 'Repository'
         BACKUP_JOB = 'backup_job', 'Backup job'
+        DOC = 'doc', 'Doc'
 
     at =models.DateTimeField(auto_now_add=True)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
