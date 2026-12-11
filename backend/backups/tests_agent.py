@@ -66,7 +66,9 @@ class UploadTests(Folder):
 
     def test_recipients_are_required_and_must_be_age_keys(self):
         self.assertEqual(agent.upload_recipients(self.cfg), [RECIPIENT])
-        for bad in ([], ['ssh-ed25519 AAAA…'], ['age1short']):
+        post_quantum = 'age1pq1' + 'q' * 1952
+        self.assertEqual(agent.upload_recipients({**self.cfg, 'upload_recipients': [post_quantum]}), [post_quantum])
+        for bad in ([], ['ssh-ed25519 AAAA…'], ['age1short'], ['age1pq1short'], ['age1pq1' + 'b' * 1952]):
             with self.assertRaises(agent.JobError):
                 agent.upload_recipients({**self.cfg, 'upload_recipients': bad})
 

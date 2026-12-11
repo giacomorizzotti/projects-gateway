@@ -165,14 +165,14 @@ Optional parts:
   Then list the keys you expect in `SSH_KNOWN_KEYS`. Any other key is red.
 - **Backup agent**:
   1. Copy `deploy/backup_agent.py` to the server. It runs as an installed copy, so editing the repository never changes what runs.
-  2. Write its config file: `gateway`, `token_file`, `source_roots`, `target_roots`, `credentials_dir`, `log_file`. To upload to targets the gateway stores, also `upload_recipients` (age public keys, `age1…`), and optionally `work_dir` (scratch space) and `age` (the command's path). Install `age` too.
+  2. Write its config file: `gateway`, `token_file`, `source_roots`, `target_roots`, `credentials_dir`, `log_file`. To upload to targets the gateway stores, also `upload_recipients` (age public keys: post-quantum `age1pq1…`, or legacy `age1…`), and optionally `work_dir` (scratch space) and `age` (the command's path: cron's `PATH` has no `/usr/local/bin`). Install `age` too: version 1.3 or later for post-quantum keys. Distribution packages can be older; the official releases come with checksums.
   3. Create its token with `manage.py agent_token <platform-slug>`. It's printed once and stored hashed.
   4. Add the agent to cron every 15 minutes. `--dry-run` shows its plan without running anything.
   5. Run it as a user of its own, with read access to its `source_roots` only. On a server where something else makes the dumps (a root cron job writing into `/backup`), give it just that folder: it never needs the live databases or Docker.
 - **Backup uploads** (targets stored by the gateway):
   1. Set `BACKUP_UPLOAD_DIR` to the host folder that receives them, e.g. a NAS share, and put an empty `.projects-gateway-uploads` file in it.
   2. In the reverse proxy, give `/api/agent/upload/` a larger body limit, with request buffering off (see the nginx example). `BACKUP_UPLOAD_MAX_BYTES` caps one upload (2 GiB by default).
-  3. Make a pair of age keys on your own computer (`age-keygen -o backups.key`). Put the public key in each uploading agent's `upload_recipients`, and keep the private key off the gateway's server, in two safe places. Without it, the uploads can't be restored.
+  3. Make a pair of age keys on your own computer (`age-keygen -o backups.key`; since age 1.4 that's a post-quantum key, `age1pq1…`, which age itself now recommends over the legacy X25519 kind). Put the public key in each uploading agent's `upload_recipients`, and keep the private key off the gateway's server, in two safe places. Without it, the uploads can't be restored.
   4. Add a target stored by the gateway, with a folder under `/uploads`, and pick it in the jobs.
 - **GitHub**: `GITHUB_OWNER`, plus a fine-grained token with read-only metadata access.
 - **Notifications**: a Telegram bot, SMTP, or both. `manage.py notify_test` sends a test message on every channel set up (and prints your Telegram chat ID).

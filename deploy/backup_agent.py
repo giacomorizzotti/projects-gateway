@@ -47,7 +47,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = '1.1'
+VERSION = '1.2'
 DEFAULT_CONFIG = Path('/home/backups/agent.json')
 NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
 DATABASE = re.compile(r'^[A-Za-z0-9_$][A-Za-z0-9_$-]*$')
@@ -55,7 +55,9 @@ DATABASE = re.compile(r'^[A-Za-z0-9_$][A-Za-z0-9_$-]*$')
 SUFFIX = {'mysql': '_DB_BK_{}.sql.gz', 'files': '_BK_{}.zip', 'sqlite': '_DB_BK_{}.sqlite3.gz', 'newest': '_FILE_BK_{}'}
 EXTENSION = {'mysql': '.sql.gz', 'files': '.zip', 'sqlite': '.sqlite3.gz'}
 SOURCE_SUFFIX = re.compile(r'^(\.[A-Za-z0-9]{1,10}){1,4}$')
-AGE_RECIPIENT = re.compile(r'^age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}$')
+BECH32 = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l'
+AGE_RECIPIENTS = (re.compile(rf'^age1[{BECH32}]{{58}}$'),                 # X25519
+                  re.compile(rf'^age1pq1[{BECH32}]{{1000,4000}}$'))       # post-quantum hybrid (age 1.3+)
 SETTLE = 600                     # a file changed in the last 10 minutes may still be being written
 RETRIES, RETRY_WAIT = 3, 10      # talking to the gateway: a home resolver drops lookups now and then
 UPLOAD_TIMEOUT = 300
@@ -160,8 +162,8 @@ def upload_recipients(cfg):
     if not recipients:
         raise JobError('no "upload_recipients" in this agent\'s config: it never uploads a backup unencrypted')
     for r in recipients:
-        if not isinstance(r, str) or not AGE_RECIPIENT.match(r):
-            raise JobError(f'upload_recipients: "{r}" is not an age public key (age1…)')
+        if not isinstance(r, str) or not any(pattern.match(r) for pattern in AGE_RECIPIENTS):
+            raise JobError(f'upload_recipients: "{r[:16]}…" is not an age public key (age1… or, post-quantum, age1pq1…)')
     return recipients
 
 
@@ -286,7 +288,10 @@ def encrypt(cfg, src, out):
         with tempfile.TemporaryFile() as err:
             code = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=err).returncode
             if code != 0:
-                raise JobError(f'age failed (exit {code}): {stderr_tail(err)}')
+                hint = ''
+                if any(r.startswith('age1pq1') for r in upload_recipients(cfg)):
+                    hint = ' (post-quantum keys need age 1.3 or later: check age --version)'
+                raise JobError(f'age failed (exit {code}): {stderr_tail(err)}{hint}')
     except FileNotFoundError:
         raise JobError(f'{args[0]} is not installed (apt install age)')
 
