@@ -1,4 +1,5 @@
-"""The connector's tools: four reads and five writes over the catalog and the coding standards.
+"""The connector's tools: four reads and six writes over the catalog, the backup jobs and the
+coding standards.
 
 Plain synchronous functions on the ORM (server.py runs them in Django's thread). Every argument
 names things by slug or name (names.py), and nothing a tool returns carries a database id:
@@ -10,6 +11,10 @@ and each one is recorded as a CatalogChange with every changed field's value bef
 Nothing is ever deleted here: technologies, services and repositories are added or removed one
 by one (never replaced wholesale), so a session that knows only part of a project can't wipe
 the rest.
+
+Backup jobs are proposed, not decided: one created here waits for the user's approval in the
+web app before its agent is even told about it, and an approved one changes only there (here:
+its notes, and "back up now"), so no session can quietly weaken a backup that runs.
 """
 import contextvars
 from collections import defaultdict
@@ -23,6 +28,9 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import TextContent
 from pydantic import Field
 
+from backups import planning
+from backups.models import BackupAgent, BackupJob, BackupTarget
+from backups.serializers import DEFAULT_EXCLUDES, BackupJobSerializer
 from catalog.models import (CatalogChange, Client, Dependency, Environment, Platform, PlatformKind, Project,
                             ProjectGroup, Repository, RepositoryHosting, Service, Technology, TechnologyCategory)
 from catalog.serializers import (DependencySerializer, EnvironmentSerializer, ProjectSerializer,
@@ -43,6 +51,8 @@ ProjectStatus = Literal[tuple(Project.Status.values)]
 EnvironmentKind = Literal[tuple(Environment.Kind.values)]
 DependencyKind = Literal[tuple(Dependency.Kind.values)]
 DependencyVia = Literal[tuple(Dependency.Via.values) + ('',)]
+BackupKind = Literal[tuple(BackupJob.Kind.values)]
+BackupFrequency = Literal[tuple(BackupJob.Frequency.values)]
 
 ProjectName = Annotated[str, Field(description='The project’s slug or name (get_catalog lists them).')]
 Names = list[str] | None
@@ -59,8 +69,9 @@ def _max(model, field):
 def get_catalog() -> dict[str, Any]:
     """The catalog's vocabulary and every project on one line: the groups, platforms, clients,
     technologies (by category) and services that writes can name, the allowed values of the
-    fixed fields, then each project with its group, status, client and environments. Read it
-    first to know the exact names."""
+    fixed fields, the backup targets of each platform with a backup agent (the only ones
+    set_backup_job can use), then each project with its group, status, client and
+    environments. Read it first to know the exact names."""
     groups = list(ProjectGroup.objects.all())
     group_names = {g.slug: g.name for g in groups}
     kinds = dict(PlatformKind.objects.values_list('slug', 'name'))
@@ -81,8 +92,21 @@ def get_catalog() -> dict[str, Any]:
         'clients': [c.name for c in Client.objects.all()],
         'technologies': dict(sorted(technologies.items())),
         'services': [f'{s.name} ({s.slug})' + (f': {s.kind}' if s.kind else '') for s in Service.objects.all()],
+        'backup_targets': _backup_targets(),
         'projects': [_project_line(p, group_names) for p in projects],
     }
+
+
+def _backup_targets():
+    """{platform: [target line]}, for the platforms whose agent runs backup jobs."""
+    with_agent = set(BackupAgent.objects.values_list('platform_id', flat=True))
+    out = defaultdict(list)
+    for t in BackupTarget.objects.select_related('platform'):
+        if t.platform_id in with_agent:
+            keeps = f' · keeps the newest {t.keep}' if t.keep else ''
+            out[f'{t.platform.name} ({t.platform.slug})'].append(
+                f'{t.name}: {t.path} · {t.get_location_display()}{keeps}')
+    return dict(out)
 
 
 def _project_line(p, group_names):
@@ -167,9 +191,10 @@ def _inside(path, folder):
 def get_project(project: ProjectName) -> dict[str, Any]:
     """Everything about one project: its environments (URLs, platform, path, runtime, deploy,
     and each URL's live status), repositories, technologies, what it depends on and how it
-    includes it (via, version, reference), what depends on it, services, links, domains, what
-    needs attention, its latest changes, and the titles of the coding standards for it
-    (get_standards has their text)."""
+    includes it (via, version, reference), what depends on it, services, links, domains, its
+    backup jobs (what, when, where to, whether approved, the last run), what needs attention,
+    its latest changes, and the titles of the coding standards for it (get_standards has their
+    text)."""
     p = names.project(project)
     p = (Project.objects.select_related('client')
          .prefetch_related('technologies', 'repositories', 'services', 'links', 'domains',
@@ -227,6 +252,7 @@ def get_project(project: ProjectName) -> dict[str, Any]:
         'links': [{'label': link.label, 'url': link.url} for link in p.links.all()],
         'domains': [_compact({'name': d.name, 'expires': d.expires_on.isoformat() if d.expires_on else None,
                               'auto_renew': d.auto_renew}) for d in domains],
+        'backups': [_backup_job(j) for j in p.backup_jobs.select_related('platform', 'environment')],
         'needs_attention': [_compact({'severity': i['severity'], 'title': i['title'], 'detail': i['detail']})
                             for i in attention.items() if (i['project'] or {}).get('slug') == p.slug],
         'recent_changes': [change_line(c) for c in p.changes.all()[:RECENT_CHANGES]],
@@ -271,6 +297,38 @@ def change_line(change):
     what = change.target + (f' {change.label}' if change.label else '')
     fields = ', '.join(f['field'] for f in change.fields)
     return f'{_when(change.at)} {who} {change.action} {what}' + (f': {fields}' if fields else '')
+
+
+def _schedule(job):
+    if not job.enabled:
+        return 'not scheduled (runs only when asked)'
+    label = job.get_frequency_display()                 # "Every week (Sunday)"
+    return f'{label[0].lower()}{label[1:]} at {job.hour:02d}:00'
+
+
+def _size(n):
+    for unit in ('B', 'KB', 'MB', 'GB'):
+        if n < 1024 or unit == 'GB':
+            return f'{n:.0f} {unit}' if unit == 'B' else f'{n:.1f} {unit}'
+        n /= 1024
+
+
+def _backup_job(job):
+    last = planning.latest_run(job)
+    problem = planning.job_problem(job, last=last)
+    return _compact({
+        'job': f'{job.name} ({job.slug})',
+        'approved': job.approved,                   # always there: a missing key isn't "approved"
+        'kind': job.kind, 'source': job.source, 'credentials': job.credentials,
+        'environment': job.environment.name if job.environment else None,
+        'platform': job.platform.name,
+        'targets': [t.name for t in job.ordered_targets()],
+        'schedule': _schedule(job),
+        'excludes': job.excludes, 'folder': job.folder, 'prefix': job.prefix, 'notes': job.notes,
+        'last_run': (f'{last.get_status_display()}, {_when(last.started_at)}'
+                     + (f', {_size(last.size)}' if last.size is not None else '')) if last else 'never',
+        'problem': problem[1] if problem else None,
+    })
 
 
 def _when(dt):
@@ -325,6 +383,17 @@ def repository_snapshot(r):
             'local_path': r.local_path, 'private': r.private, 'notes': r.notes}
 
 
+def backup_job_snapshot(j):
+    j = BackupJob.objects.select_related('platform', 'environment').get(pk=j.pk)
+    return {
+        'name': j.name, 'kind': j.kind, 'source': j.source, 'credentials': j.credentials,
+        'platform': j.platform.name, 'environment': j.environment.name if j.environment else '',
+        'targets': [t.name for t in j.ordered_targets()], 'frequency': j.frequency, 'hour': j.hour,
+        'excludes': list(j.excludes), 'folder': j.folder, 'prefix': j.prefix, 'notes': j.notes,
+        'approved': j.approved,
+    }
+
+
 def _diff(before, after):
     if before is None:
         return [{'field': k, 'before': None, 'after': v} for k, v in after.items() if v not in ('', [], None)]
@@ -341,10 +410,10 @@ def _record(action, target, project, label, before, after):
     return fields
 
 
-def _save(serializer):
+def _save(serializer, **extra):
     if not serializer.is_valid():
         raise ToolError(f'Nothing was saved: {names.errors_text(serializer.errors)}')
-    return serializer.save()
+    return serializer.save(**extra)
 
 
 def _ids(values, resolve):
@@ -634,3 +703,131 @@ def set_dependency(
         fields = _record(action, CatalogChange.Target.DEPENDENCY, p, label, before, dependency_snapshot(dep))
     result = action if fields else 'unchanged'
     return {'result': result, 'dependency': f'{p.name} {label}', 'changed': fields}
+
+
+def _default_targets(platform):
+    """A new job's targets when none are named: all the platform's, the same machine first."""
+    order = {BackupTarget.Location.SAME_MACHINE: 0, BackupTarget.Location.HOME: 1, BackupTarget.Location.OFFSITE: 2}
+    rows = sorted(platform.backup_targets.all(), key=lambda t: (order.get(t.location, 9), t.name))
+    if not rows:
+        raise ToolError(f'{platform.name} has no backup target yet: the user adds one on the Backups page.')
+    return [t.pk for t in rows]
+
+
+def set_backup_job(
+    project: ProjectName,
+    job: Annotated[str, Field(description=(
+        'The job’s name or slug: updated if the project has a backup job by that name, created otherwise.'),
+        max_length=_max(BackupJob, 'name'))],
+    kind: Annotated[BackupKind | None, Field(description=(
+        'mysql: a MySQL dump; files: a folder, zipped; sqlite: a SQLite database file. Needed for a new job.'))] = None,
+    source: Annotated[str | None, Field(description=(
+        'mysql: the database name. files and sqlite: the absolute path, which must be inside the folders the '
+        'agent may read (its own config on the server says which: outside them, the run fails). Needed for '
+        'a new job.'), max_length=_max(BackupJob, 'source'))] = None,
+    credentials: Annotated[str | None, Field(description=(
+        'mysql only: the name of the option file holding the database login, in the agent’s credentials '
+        'folder (e.g. shop.cnf). Never the password itself: the user writes that file.'),
+        max_length=_max(BackupJob, 'credentials'))] = None,
+    platform: Annotated[str | None, Field(description=(
+        'Where the job runs: a platform with a backup agent (get_catalog lists them, with their targets). '
+        'Needed for a new job.'))] = None,
+    environment: Annotated[str | None, Field(description=(
+        'The project’s environment it backs up (PROD…); "" for none.'))] = None,
+    targets: Annotated[Names, Field(description=(
+        'Targets on the job’s platform, by name, in order: the backup is made in the first, then copied '
+        'to the others. Without them, a new job uses all the platform’s targets, the same machine first.'))] = None,
+    frequency: BackupFrequency | None = None,
+    hour: Annotated[int | None, Field(ge=0, le=23, description='The hour it runs at, local time (0-23).')] = None,
+    excludes: Annotated[Names, Field(description=(
+        'files only: zip patterns to leave out (e.g. */cache/*), replacing the default (node_modules '
+        'and virtualenvs).'))] = None,
+    folder: Annotated[str | None, Field(description='Where in each target; default: the job’s slug.',
+                                        max_length=_max(BackupJob, 'folder'))] = None,
+    prefix: Annotated[str | None, Field(description='The start of each file’s name; default: the job’s slug.',
+                                        max_length=_max(BackupJob, 'prefix'))] = None,
+    notes: Annotated[str | None, Field(description='Replaces its notes.')] = None,
+    run_now: Annotated[bool, Field(description=(
+        'Back it up at the agent’s next check-in (every 15 minutes) instead of at its scheduled time, to '
+        'try it. A new job is backed up as soon as the user approves it.'))] = False,
+) -> dict[str, Any]:
+    """Propose a backup job for a project, or change one you proposed. A new job waits for the
+    user's approval on the web app's Backups page, and nothing runs it until then. Once it's
+    approved, only its notes change here (and run_now): anything else, the user changes in the
+    web app. Only what's passed changes."""
+    p = names.project(project)
+    existing = names.backup_job(p, job, required=False)
+    if existing is not None and existing.approved:
+        locked = [name for name, value in (
+            ('kind', kind), ('source', source), ('credentials', credentials), ('platform', platform),
+            ('environment', environment), ('targets', targets), ('frequency', frequency), ('hour', hour),
+            ('excludes', excludes), ('folder', folder), ('prefix', prefix)) if value is not None]
+        if locked:
+            raise ToolError(f'"{existing.name}" is approved, so only its notes change here (and run_now): ask '
+                            f'the user to change {", ".join(locked)} on the Backups page. Nothing was saved.')
+    plat = names.platform(platform) if platform is not None else (existing.platform if existing else None)
+    if existing is None and (kind is None or source is None or plat is None):
+        raise ToolError(f'"{job}" is a new backup job: pass its kind, source and platform.')
+    moved = plat is not None and (existing is None or plat != existing.platform)
+    if moved and not BackupAgent.objects.filter(platform=plat).exists():
+        raise ToolError(f'{plat.name} has no backup agent, so nothing would run a job there. '
+                        'get_catalog lists the platforms that have one.')
+    new_kind = kind or existing.kind
+    if excludes is not None and new_kind != BackupJob.Kind.FILES:
+        raise ToolError('excludes is for files jobs only.')
+    if credentials is not None and new_kind != BackupJob.Kind.MYSQL:
+        raise ToolError('credentials is for mysql jobs only.')
+
+    with transaction.atomic():
+        before = backup_job_snapshot(existing) if existing else None
+        payload = {}
+        if existing is None:
+            payload.update(name=job.strip(), project=p.pk)
+        if moved:
+            payload['platform'] = plat.pk
+            if targets is None:
+                payload['target_ids'] = _default_targets(plat)
+        if targets is not None:
+            payload['target_ids'] = [t.pk for t in names.backup_targets(plat, targets)]
+        if environment is not None:
+            payload['environment'] = names.environment(p, environment).pk if environment.strip() else None
+        if existing is not None and kind is not None and kind != existing.kind:
+            # What only the old kind used goes, as the web form does.
+            if kind != BackupJob.Kind.FILES and excludes is None:
+                payload['excludes'] = []
+            if kind == BackupJob.Kind.FILES and excludes is None:
+                payload['excludes'] = DEFAULT_EXCLUDES
+            if kind != BackupJob.Kind.MYSQL and credentials is None:
+                payload['credentials'] = ''
+        for field, value in (('kind', kind), ('source', source), ('credentials', credentials),
+                             ('frequency', frequency), ('hour', hour), ('excludes', excludes),
+                             ('folder', folder), ('prefix', prefix), ('notes', notes)):
+            if value is not None:
+                payload[field] = value
+        if existing is not None and not payload and not run_now:
+            raise ToolError('Nothing to update: pass at least one field, or run_now.')
+        if existing is None:
+            saved = _save(BackupJobSerializer(data=payload), approved=False)
+        elif payload:
+            saved = _save(BackupJobSerializer(existing, data=payload, partial=True))
+        else:
+            saved = existing
+        if run_now:
+            saved.requested_at = timezone.now()
+            saved.save(update_fields=['requested_at'])
+        action = CatalogChange.Action.UPDATED if before else CatalogChange.Action.CREATED
+        fields = _record(action, CatalogChange.Target.BACKUP_JOB, p, saved.name, before, backup_job_snapshot(saved))
+
+    steps = []
+    if not saved.approved:
+        steps.append('It waits for the user’s approval on the web app’s Backups page: nothing runs it before.'
+                     + (' It’s backed up as soon as it’s approved.' if saved.requested_at else ''))
+    elif run_now:
+        steps.append('The agent backs it up at its next check-in, within 15 minutes: get_project then shows the run.')
+    if saved.kind == BackupJob.Kind.MYSQL and (existing is None or credentials is not None):
+        steps.append(f'The agent reads the database login from {saved.credentials} in its credentials folder. '
+                     'If that file doesn’t exist yet, the user creates it (mode 600): give them its lines with '
+                     'a placeholder for the password, which never goes through here.')
+    result = action if fields else ('backup requested' if run_now else 'unchanged')
+    return {'result': result, 'project': f'{p.name} ({p.slug})', 'job': f'{saved.name} ({saved.slug})',
+            'approved': saved.approved, 'changed': fields, **({'next': ' '.join(steps)} if steps else {})}

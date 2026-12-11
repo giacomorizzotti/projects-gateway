@@ -19,7 +19,8 @@ from starlette.testclient import TestClient
 
 from accounts import oidc
 from accounts.models import Identity
-from catalog.models import CatalogChange, Dependency, Environment, Project, Repository, Technology
+from backups.models import BackupAgent, BackupJob, BackupTarget
+from catalog.models import CatalogChange, Dependency, Environment, Platform, Project, Repository, Technology
 from monitoring.models import UrlCheck
 from . import names
 from .auth import IntrospectionVerifier
@@ -215,7 +216,7 @@ class ToolListTests(DemoCatalog):
             async with Client(self.server) as client:
                 return (await client.list_tools()).tools
         tools = async_to_sync(run)()
-        self.assertEqual(len(tools), 9)
+        self.assertEqual(len(tools), 10)
         for tool in tools:
             self.assertTrue(tool.title)
             self.assertTrue(tool.annotations.read_only_hint or tool.annotations.destructive_hint is not None, tool.name)
@@ -413,6 +414,80 @@ class WriteTests(DemoCatalog):
         rows = client.get('/api/changes/?project=rental-shop').json()
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]['fields'][0]['after'], 'maintenance')
+
+
+class BackupToolTests(DemoCatalog):
+    def setUp(self):
+        super().setUp()
+        self.home = Platform.objects.get(slug='home-server')
+        BackupTarget.objects.create(platform=self.home, name='nas', path='/media/nas/backups', location='home')
+        BackupTarget.objects.create(platform=self.home, name='disk', path='/home/backups')
+        BackupAgent.issue(self.home)
+
+    def propose(self, **kw):
+        return self.ok('set_backup_job', {'project': 'rental-shop', 'job': 'Shop database', 'kind': 'mysql',
+                                          'source': 'shop', 'credentials': 'shop.cnf', 'platform': 'home-server',
+                                          'environment': 'TEST', 'hour': 3, **kw})
+
+    def test_a_new_job_is_only_proposed(self):
+        data = self.propose(run_now=True)
+        self.assertEqual((data['result'], data['job'], data['approved']), ('created', 'Shop database (shop-database)', False))
+        self.assertIn('approval', data['next'])
+        self.assertIn('shop.cnf', data['next'])                  # the user writes the login file
+        job = BackupJob.objects.get(slug='shop-database')
+        self.assertFalse(job.approved)
+        self.assertEqual([t.name for t in job.ordered_targets()], ['disk', 'nas'])      # the same machine first
+        change = CatalogChange.objects.get()
+        self.assertEqual((change.target, change.label), ('backup_job', 'Shop database'))
+        self.assertIn({'field': 'approved', 'before': None, 'after': False}, change.fields)
+        listed = self.ok('get_project', {'project': 'rental-shop'})['backups']
+        self.assertEqual(len(listed), 1)
+        self.assertIs(listed[0]['approved'], False)
+        self.assertEqual((listed[0]['schedule'], listed[0]['last_run'], listed[0]['environment']),
+                         ('every day at 03:00', 'never', 'TEST'))
+        self.assertIn('approve it', listed[0]['problem'])
+        targets = self.ok('get_catalog')['backup_targets']
+        self.assertEqual(targets, {'Home server (home-server)': ['disk: /home/backups · Same machine',
+                                                                 'nas: /media/nas/backups · Home (another device)']})
+
+    def test_a_proposed_job_changes_freely_an_approved_one_only_in_its_notes(self):
+        self.propose()
+        changed = self.ok('set_backup_job', {'project': 'rental-shop', 'job': 'shop-database', 'kind': 'files',
+                                             'source': '/home/projects/demo/rental-shop', 'targets': ['nas']})
+        job = BackupJob.objects.get()
+        self.assertEqual((job.kind, job.credentials, job.ordered_targets()[0].name), ('files', '', 'nas'))
+        self.assertIn('*/node_modules/*', job.excludes)          # what a files job leaves out by default
+        self.assertEqual(changed['result'], 'updated')
+        BackupJob.objects.update(approved=True)
+        self.refused('set_backup_job', {'project': 'rental-shop', 'job': 'Shop database', 'hour': 4, 'excludes': ['*']},
+                     'is approved', 'hour, excludes', 'Nothing was saved')
+        self.assertEqual(self.ok('set_backup_job', {'project': 'rental-shop', 'job': 'Shop database',
+                                                    'notes': 'Before the redesign.'})['result'], 'updated')
+        asked = self.ok('set_backup_job', {'project': 'rental-shop', 'job': 'Shop database', 'run_now': True})
+        self.assertEqual(asked['result'], 'backup requested')
+        self.assertIsNotNone(BackupJob.objects.get().requested_at)
+
+    def test_refusals(self):
+        self.refused('set_backup_job', {'project': 'rental-shop', 'job': 'Shop files', 'kind': 'files',
+                                        'source': '/srv/shop', 'platform': 'cloud-vps'}, 'Cloud VPS has no backup agent')
+        self.refused('set_backup_job', {'project': 'rental-shop', 'job': 'Shop files', 'source': '/srv/shop',
+                                        'platform': 'home-server'}, 'pass its kind, source and platform')
+        self.refused('set_backup_job', {'project': 'rental-shop', 'job': 'Shop files', 'kind': 'files',
+                                        'source': '/srv/shop', 'platform': 'home-server', 'targets': ['tape']},
+                     'No backup target on Home server is named "tape"')
+        self.refused('set_backup_job', {'project': 'rental-shop', 'job': 'Shop database', 'kind': 'mysql',
+                                        'source': 'shop', 'credentials': 'shop.cnf', 'platform': 'home-server',
+                                        'excludes': ['*.log']}, 'files jobs only')
+        self.refused('set_backup_job', {'project': 'rental-shop', 'job': 'Shop database', 'kind': 'mysql',
+                                        'source': '--all-databases', 'credentials': '../x.cnf', 'platform': 'home-server'},
+                     'Nothing was saved', 'source', 'credentials')
+        self.assertFalse(BackupJob.objects.exists())
+        self.assertFalse(CatalogChange.objects.exists())
+        other = BackupJob.objects.create(slug='blog-files', name='Blog files', platform=self.home, kind='files',
+                                         source='/srv/blog', folder='blog', prefix='blog')
+        self.refused('set_backup_job', {'project': 'rental-shop', 'job': 'blog-files', 'notes': 'x'},
+                     'belongs to no project')
+        self.assertEqual(other.notes, '')
 
 
 class FakeVerifier:

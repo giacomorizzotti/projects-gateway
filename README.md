@@ -43,13 +43,15 @@ A planner in the gateway, and an agent on each server.
 - **The agent** is one Python file with no dependencies, run from cron every 15 minutes. It checks in, makes each due backup in the job's first target, verifies it, copies it to the other targets, keeps the newest N where a target says so, and reports every run and the free space left.
 - **"Back up now"** runs a job at the agent's next check-in.
 - **Limits:** the agent's own config file, on its server, sets which folders it may read and write. Nothing the gateway sends can widen them.
+- **Jobs proposed by Claude** (through the connector's `set_backup_job`) wait for your approval on the Backups page. Until you approve one, the agent isn't even told about it.
 
 ### Claude connector
 
 An optional remote MCP server at `/mcp`. Add it once to Claude as a custom connector, and every Claude session on that account can read the catalog and keep it up to date (Claude Code included):
 
-- **Reads:** the catalog's vocabulary with every project on one line (`get_catalog`), which project a name, URL, domain, repository or folder belongs to (`search`), everything about one project, with its live status and what needs attention (`get_project`), and the coding standards for a project, as Markdown (`get_standards`). The standards are read-only here: they're instructions to every Claude session, so no session can rewrite what the next one is told.
-- **Writes:** `create_project`, `update_project`, `update_repository`, `set_environment` and `set_dependency`.
+- **Reads:** the catalog's vocabulary with every project on one line (`get_catalog`), which project a name, URL, domain, repository or folder belongs to (`search`), everything about one project, with its live status, its backup jobs and what needs attention (`get_project`), and the coding standards for a project, as Markdown (`get_standards`). The standards are read-only here: they're instructions to every Claude session, so no session can rewrite what the next one is told.
+- **Writes:** `create_project`, `update_project`, `update_repository`, `set_environment`, `set_dependency` and `set_backup_job`.
+  - `set_backup_job` only proposes: a new job runs once you approve it on the Backups page, and an approved job changes only there (through the connector: its notes, and "back up now"). So no session can quietly weaken a backup that runs.
   - They go through the same validation as the web forms.
   - They name things by slug or name, never by id, so the approval Claude asks for reads "Rental shop", not "project 12".
   - Technologies, services and repositories are added or removed one at a time, never replaced as a whole.

@@ -55,8 +55,9 @@ class BackupJobSerializer(AutoSlugMixin, serializers.ModelSerializer):
         fields = ['id', 'name', 'slug', 'project', 'project_detail', 'environment', 'environment_name',
                   'platform', 'platform_detail', 'kind', 'kind_label', 'source', 'credentials', 'excludes',
                   'folder', 'prefix', 'frequency', 'frequency_label', 'hour', 'target_ids', 'targets',
-                  'enabled', 'requested_at', 'notes', 'created_at']
-        read_only_fields = ['requested_at', 'created_at']
+                  'enabled', 'approved', 'requested_at', 'notes', 'created_at']
+        # `approved` changes only through the approve action, never through a form.
+        read_only_fields = ['approved', 'requested_at', 'created_at']
         # Both default to the slug (see validate).
         extra_kwargs = {'folder': {'required': False, 'allow_blank': True},
                         'prefix': {'required': False, 'allow_blank': True}}

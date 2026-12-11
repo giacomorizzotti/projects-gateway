@@ -60,7 +60,10 @@ const groups = computed(() => {
     const key = job.platform_detail.slug
     ;(out[key] ||= { platform: job.platform_detail, jobs: [] }).jobs.push(job)
   }
-  for (const g of Object.values(out)) g.jobs.sort((a, b) => (b.enabled - a.enabled) || a.name.localeCompare(b.name))
+  // Those awaiting approval first, then scheduled ones.
+  for (const g of Object.values(out)) {
+    g.jobs.sort((a, b) => (a.approved - b.approved) || (b.enabled - a.enabled) || a.name.localeCompare(b.name))
+  }
   return Object.values(out)
 })
 
@@ -91,6 +94,21 @@ async function backUpNow(job) {
     error.value = e.message
   } finally {
     asking.value = null
+  }
+}
+
+// A job proposed through the Claude connector: nothing runs it until it's approved here.
+// To turn it down, delete it from its edit form.
+const approving = ref(null)
+async function approve(job) {
+  approving.value = job.id
+  try {
+    await api(`backup-jobs/${job.id}/approve/`, { method: 'POST' })
+    await load()
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    approving.value = null
   }
 }
 
@@ -150,7 +168,11 @@ function saved() {
                   <div v-if="job.problem" :class="[SEVERITY_BOX[job.problem.severity], 'XS mt-025']">{{ job.problem.text }}</div>
                 </td>
                 <td>
-                  <template v-if="job.enabled">
+                  <template v-if="!job.approved">
+                    <span :class="[FLAG, 'warning-bg']">awaiting approval</span>
+                    <div class="XS muted-text">then {{ job.enabled ? schedule(job) : 'only when asked' }}</div>
+                  </template>
+                  <template v-else-if="job.enabled">
                     {{ schedule(job) }}
                     <div class="XS muted-text" v-if="job.next_at">next {{ formatDateTime(job.next_at) }}</div>
                   </template>
@@ -170,7 +192,9 @@ function saved() {
                   </div>
                 </td>
                 <td class="right nowrap">
-                  <span v-if="job.waiting" class="XS info-box">asked, waiting for the agent</span>
+                  <Button v-if="!job.approved" size="XS" class="m-0 me-05 backup-btn" :disabled="approving === job.id"
+                          @click="approve(job)" :aria-label="`Approve ${job.name}`" hard>Approve</Button>
+                  <span v-else-if="job.waiting" class="XS info-box">asked, waiting for the agent</span>
                   <Button v-else size="XS" class="m-0 me-05" invert :disabled="asking === job.id" @click="backUpNow(job)" hard>Back up now</Button>
                   <EditButton :label="`Edit ${job.name}`" @click="editingJob = job"/>
                 </td>

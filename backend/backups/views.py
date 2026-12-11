@@ -36,6 +36,16 @@ class BackupJobViewSet(viewsets.ModelViewSet):
         job.save(update_fields=['requested_at'])
         return Response(self.get_serializer(job).data, status=202)
 
+    @action(detail=True, methods=['post'])
+    def approve(self, request, pk=None):
+        """A job proposed through the Claude connector goes on the schedule. Only here: the
+        connector has no way to approve, and no form sets `approved`."""
+        job = self.get_object()
+        if not job.approved:
+            job.approved = True
+            job.save(update_fields=['approved'])
+        return Response(self.get_serializer(job).data)
+
 
 class BackupRunViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = BackupRun.objects.select_related('job')
@@ -69,7 +79,7 @@ def overview(request):
             **BackupJobSerializer(job).data,
             'last_run': BackupRunSerializer(latest).data if latest else None,
             'last_ok_at': last_ok[job.id].started_at if job.id in last_ok else None,
-            'next_at': planning.next_slot(job, now) if job.enabled else None,
+            'next_at': planning.next_slot(job, now) if job.enabled and job.approved else None,
             'due': due,
             'waiting': bool(job.requested_at and (latest is None or latest.started_at < job.requested_at)),
             'problem': {'severity': problem[0], 'text': problem[1]} if problem else None,

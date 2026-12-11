@@ -57,8 +57,9 @@ def checkin(request):
     agent.hostname = str(request.data.get('hostname', ''))[:100]
     agent.save(update_fields=['last_seen_at', 'version', 'hostname'])
     # All of them, scheduled or not: "Back up now" works on both, and the agent reports
-    # what each one keeps in each target.
-    jobs = BackupJob.objects.filter(platform=agent.platform).prefetch_related('job_targets__target')
+    # what each one keeps in each target. Not one awaiting approval: the agent never hears of it.
+    jobs = (BackupJob.objects.filter(platform=agent.platform, approved=True)
+            .prefetch_related('job_targets__target'))
     targets = {t.id: t for t in agent.platform.backup_targets.all()}
     out = []
     for job in jobs:

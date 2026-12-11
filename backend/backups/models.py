@@ -76,6 +76,9 @@ class BackupJob(models.Model):
     # Made in the first (by position), then copied to the others.
     targets = models.ManyToManyField(BackupTarget, through='JobTarget', related_name='jobs')
     enabled = models.BooleanField(default=True)
+    # False for a job proposed through the Claude connector: the agent isn't even told about it
+    # until the user approves it in the web app (BackupJobViewSet.approve). Never set by a form.
+    approved = models.BooleanField(default=True)
     # "Back up now": the agent runs it at its next check-in.
     requested_at = models.DateTimeField(null=True, blank=True)
     notes = models.TextField(blank=True)

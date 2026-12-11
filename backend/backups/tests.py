@@ -168,3 +168,40 @@ class AttentionTests(Fixture):
         self.assertEqual(found[f'target:{self.local.id}'], 'warning')              # 1 GB free
         self.assertEqual(found[f'target:{self.share.id}'], 'warning')
         self.assertEqual(found[f'backup-job:{self.job.id}'], 'danger')            # missed
+
+
+class ApprovalTests(Fixture):
+    """A job proposed through the Claude connector: nothing runs it until it's approved here."""
+
+    def setUp(self):
+        BackupJob.objects.filter(pk=self.job.pk).update(approved=False, requested_at=at(2026, 11, 13, 1))
+        self.job.refresh_from_db()
+        self.api = APIClient()
+        self.api.force_authenticate(User.objects.create(username='me'))
+
+    def test_never_due_never_told_to_the_agent_and_shown_as_waiting(self):
+        now = at(2026, 11, 13, 4)
+        self.assertEqual(planning.is_due(self.job, now), (False, False))       # not even its "back up now"
+        items = {i['key']: i['severity'] for i in attention.items(now)}
+        self.assertEqual(items[f'backup-job:{self.job.id}'], 'warning')
+        self.assertNotIn('agent:home-server', items)          # an unapproved job doesn't call for an agent
+        agent = APIClient()
+        agent.credentials(HTTP_AUTHORIZATION=f'Agent {BackupAgent.issue(self.platform)}')
+        self.assertEqual(agent.post('/api/agent/checkin/', {}, format='json').json()['jobs'], [])
+        self.assertIsNone(next(j for j in self.api.get('/api/backups/').json()['jobs'])['next_at'])
+
+    def test_only_the_approve_action_approves(self):
+        self.api.patch(f'/api/backup-jobs/{self.job.id}/', {'approved': True, 'notes': 'x'}, format='json')
+        self.job.refresh_from_db()
+        self.assertFalse(self.job.approved)
+        r = self.api.post(f'/api/backup-jobs/{self.job.id}/approve/')
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.json()['approved'])
+        self.job.refresh_from_db()
+        # Approved: the "back up now" asked for while it waited goes through.
+        self.assertEqual(planning.is_due(self.job, at(2026, 11, 13, 4)), (True, True))
+
+    def test_a_job_made_in_the_web_app_is_approved(self):
+        body = {'name': 'Code', 'platform': self.platform.id, 'kind': 'files', 'source': '/home/projects/x',
+                'target_ids': [self.local.id], 'approved': False}
+        self.assertTrue(self.api.post('/api/backup-jobs/', body, format='json').json()['approved'])

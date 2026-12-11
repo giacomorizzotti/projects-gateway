@@ -51,6 +51,12 @@ and after.
 Never write secrets into it (passwords, keys, tokens, .env values): say where they live \
 instead.
 
+Backups: get_project lists a project's backup jobs and their last runs; get_catalog lists the \
+platforms whose backup agent runs jobs, with their targets. After you set up a database or a \
+folder worth keeping on such a platform, propose a job with set_backup_job. A new job waits \
+for the user's approval in the web app, and nothing runs it before; once approved, only its \
+notes change through here.
+
 The user's coding standards are here too: how they want code written, secured, tested, \
 documented and deployed. Before you write, change or review code in one of the user's \
 projects, call get_standards with the project (or with its technologies, for a project not in \
@@ -72,6 +78,7 @@ TOOLS = [
     (tools.update_repository, 'Update repository', UPDATE),
     (tools.set_environment, 'Set environment', UPDATE),
     (tools.set_dependency, 'Set dependency', UPDATE),
+    (tools.set_backup_job, 'Propose or change a backup job', UPDATE),
 ]
 # What Claude asks the provider for, as the web app does: `profile` carries the username claim.
 SCOPES = oidc.SCOPE.split()

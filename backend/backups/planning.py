@@ -59,6 +59,8 @@ def is_due(job, now=None, last=None):
 
     "Back up now" works on a job that isn't scheduled (`enabled` off) too: that's how a new
     job is tried before it's put on the schedule."""
+    if not job.approved:
+        return False, False                         # not even "Back up now", until it's approved
     now = now or timezone.now()
     last = last if last is not None else latest_run(job)
     if job.requested_at and (last is None or last.started_at < job.requested_at):
@@ -74,6 +76,8 @@ def is_due(job, now=None, last=None):
 def job_problem(job, now=None, last=None):
     """What's wrong with a job: (severity, text), or None. An unscheduled job is never late,
     but a failed "Back up now" of it still shows."""
+    if not job.approved:
+        return 'warning', 'Proposed through the Claude connector: it never runs until you approve it on the Backups page.'
     now = now or timezone.now()
     last = last if last is not None else latest_run(job)
     if last and last.status == BackupRun.Status.FAILED:

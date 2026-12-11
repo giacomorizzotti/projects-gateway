@@ -24,7 +24,7 @@ def attention(add, now=None):
 
     # The agents, on every platform with scheduled jobs.
     agents = {a.platform_id: a for a in BackupAgent.objects.all()}
-    scheduled = Platform.objects.filter(backup_jobs__enabled=True).distinct()
+    scheduled = Platform.objects.filter(backup_jobs__enabled=True, backup_jobs__approved=True).distinct()
     for platform in scheduled:
         agent = agents.get(platform.id)
         if agent is None or not agent.last_seen_at:

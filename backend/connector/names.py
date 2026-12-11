@@ -12,6 +12,7 @@ repository hostings must exist: they're created in the web app.
 from mcp.server.mcpserver.exceptions import ToolError
 from rest_framework import serializers as drf
 
+from backups.models import BackupJob
 from catalog.github import parse_remote
 from catalog.models import (Client, Platform, Project, ProjectGroup, Repository, RepositoryHosting, Service,
                             Technology)
@@ -94,6 +95,35 @@ def environment(project_obj, value, required=True):
         names = ', '.join(f'"{e.name}"' for e in project_obj.environments.all()) or 'none'
         raise ToolError(f'{project_obj.name} has no environment named "{value}". Its environments: {names}.')
     return None
+
+
+def backup_job(project_obj, value, required=True):
+    """The project's backup job with that name or slug, or None (when not `required`). A job of
+    another project, or of none, is refused: it's changed in the web app."""
+    text = _fold(value)
+    rows = list(project_obj.backup_jobs.all())
+    found = next((row for row in rows if row.slug.casefold() == text), None)
+    if found:
+        return found
+    matches = [row for row in rows if _fold(row.name) == text]
+    if len(matches) > 1:
+        raise ToolError(f'{project_obj.name} has more than one backup job named "{value}": pass its slug.')
+    if matches:
+        return matches[0]
+    other = BackupJob.objects.select_related('project').filter(slug__iexact=text).first()
+    if other is not None:
+        owner = other.project.name if other.project else 'no project'
+        raise ToolError(f'The backup job "{other.slug}" belongs to {owner}: change it in the web app.')
+    if required:
+        have = ', '.join(_describe(row) for row in rows) or 'none'
+        raise ToolError(f'{project_obj.name} has no backup job named "{value}". Its jobs: {have}.')
+    return None
+
+
+def backup_targets(platform_obj, values):
+    """The platform's backup targets with those names, in that order."""
+    rows = list(platform_obj.backup_targets.all())
+    return [pick(rows, value, f'backup target on {platform_obj.name}') for value in values]
 
 
 def client(value):
