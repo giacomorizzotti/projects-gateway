@@ -247,13 +247,13 @@ function saved() {
             <tbody>
               <tr v-for="r in data.runs" :key="r.id">
                 <td class="nowrap">{{ formatDateTime(r.started_at) }}</td>
-                <td><span :class="[FLAG, STATUS_FLAG[r.status]]">{{ r.status }}</span></td>
+                <td class="nowrap"><span :class="[FLAG, STATUS_FLAG[r.status]]">{{ r.status }}</span></td>
                 <td>
                   {{ r.job_name }}<span v-if="r.requested" class="muted-text">&nbsp;&nbsp;·&nbsp;&nbsp;asked</span>
                   <div v-if="r.error" class="XS danger-text">{{ r.error }}</div>
                   <div v-for="f in r.files.filter(f => !f.ok)" :key="f.path" class="XS warning-text">{{ f.error }}: {{ f.path }}</div>
                 </td>
-                <td class="right">{{ size(r.size) }}</td>
+                <td class="right nowrap">{{ size(r.size) }}</td>
               </tr>
             </tbody>
           </table>
