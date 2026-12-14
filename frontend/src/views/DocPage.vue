@@ -79,7 +79,7 @@ function onDeleted() {
           </p>
         </div>
         <p class="XS grey-text mt-025 mb-1">A doc of {{ ownerName }} · updated {{ formatDate(current.updated_at) }}</p>
-        <div class="fb-bg p-2">
+        <div class="fw-bg b-rad-5 p-2" :class="$style['doc-page']">
           <MarkdownText v-if="current.body" :text="current.body" :markdown="true"/>
           <p v-else class="muted-text m-0">Empty.</p>
         </div>
@@ -90,3 +90,17 @@ function onDeleted() {
              @close="editing = false" @saved="onSaved" @deleted="onDeleted"/>
   </Container>
 </template>
+
+<!-- A module, not scoped: its rules reach inside MarkdownText. The template binds the class
+     through $style, which holds its generated name. -->
+<style lang="scss" module>
+  .doc-page {
+    color: var(--false-black);            // what inherits: tables, blockquotes, bold…
+    h1, h2, h3, h4, h5, h6, p, ul li, ol li {
+      color: var(--false-black);          // main.scss makes these white everywhere
+    }
+    pre, code {
+      color: var(--white);                // on mini's dark code background
+    }
+  }
+</style>
