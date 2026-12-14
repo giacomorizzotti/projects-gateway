@@ -127,6 +127,12 @@ h1, h2, h3, h4, h5, h6, p, ul li, ol li {
     color: var(--black);
 }
 
+// mini's command palette (the Ctrl+K search) is white too, and its search icon draws in its
+// paragraph's colour, which the rule above makes white: give the icon mini's main colour.
+.command-palette-search svg {
+    color: var(--main-color);
+}
+
 // mini has no table styles: a plain, readable data table.
 .data-table {
     width: 100%;
