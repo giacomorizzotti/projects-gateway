@@ -94,15 +94,17 @@ function logout() {
                 <h3 class="site-title m-0 p">Projects Gateway</h3>
               </RouterLink>
             </Box>
-            <Box v-if="auth.isAuthenticated" class="p-0">
-              <button type="button" class="header-search m-0 flex align-items-center gap-05" :title="`Search everything (${searchShortcut})`"
-                      aria-label="Search everything" @click="searchPalette?.open()">
-                <Search width="18" height="18" aria-hidden="true"/>
-                <span class="S md-up">Search</span>
-                <kbd class="XS lg-up">{{ searchShortcut }}</kbd>
-              </button>
-            </Box>
-            <HeaderMenu invert/>
+            <div class="flex flex-wrap align-items-center">
+              <Box v-if="auth.isAuthenticated" class="p-0">
+                <button type="button" class="header-search m-0 flex align-items-center gap-05" :title="`Search everything (${searchShortcut})`"
+                        aria-label="Search everything" @click="searchPalette?.open()">
+                  <Search width="18" height="18" aria-hidden="true"/>
+                  <span class="S md-up">Search</span>
+                  <kbd class="XS lg-up">{{ searchShortcut }}</kbd>
+                </button>
+              </Box>
+              <HeaderMenu invert/>
+            </div>
           </Boxes>
         </Container>
       </Header>
