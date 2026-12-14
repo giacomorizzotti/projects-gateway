@@ -18,7 +18,6 @@ point at the live database (data/gateway.sqlite3). For a snapshot of the real ca
 there's refresh_dev_db.
 """
 import importlib
-import os
 import secrets
 from datetime import timedelta
 
@@ -31,7 +30,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from backups.models import BackupAgent, BackupJob, BackupRun, BackupTarget, JobTarget
-from catalog.management.commands.refresh_dev_db import dev_database
+from catalog.management.commands.refresh_dev_db import check_dev_database
 from catalog.models import Client, Environment, Platform, Project, Repository, Service
 from domains.models import Domain
 from monitoring.models import CheckEvent, LocalScan, MonitorState, UrlCheck
@@ -58,14 +57,7 @@ class Command(BaseCommand):
                                  'in the dev database are kept anyway.')
 
     def handle(self, *args, user, **options):
-        target = dev_database()
-        live = settings.REPO_DIR / 'data' / 'gateway.sqlite3'
-        if not settings.DEBUG:
-            raise CommandError('DEBUG is off: this looks like production. The dev server runs with '
-                               'DJANGO_DEBUG=True.')
-        if os.path.realpath(target) == os.path.realpath(live):      # (no stat: data/ may be unreadable)
-            raise CommandError(f'The settings point at the live database itself ({target}): '
-                               'set DATA_DIR in .env to the dev folder (data/dev) first.')
+        target = check_dev_database()
 
         users = [(u.username, u.first_name, u.last_name) for u in User.objects.all()]
         users += [(name, '', '') for name in user if name not in {u[0] for u in users}]

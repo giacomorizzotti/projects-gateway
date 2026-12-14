@@ -129,7 +129,7 @@ cd backend
 ../venv/bin/python manage.py seed_dev_data --user <your username on the provider>
 cd ..
 
-./dev.sh start      # Django on 127.0.0.1:8010, Vite on http://localhost:5180
+./dev.sh start      # migrates the dev database, then Django on 127.0.0.1:8010, Vite on http://localhost:5180
 ```
 
 - **Demo data:** `seed_dev_data` fills the development database with invented data from `seed/demo.yaml`. The domains end in `.example` and the addresses come from the documentation ranges. It also makes up live status around that data, so every page and every kind of "needs attention" item has something to show.
@@ -230,6 +230,7 @@ Run them from `backend/` with `../venv/bin/python manage.py …`, or in the cont
 | `import_inventory [file]` | Seeds an empty catalog from YAML (the demo by default). It refuses when the catalog isn't empty. |
 | `seed_dev_data [--user …]` | Replaces the development database with the demo data and made-up status. |
 | `refresh_dev_db` | Replaces the development database with a snapshot of the production one, read through SQLite's backup API, then migrates the copy. |
+| `migrate_dev_db` | Applies the migrations the development database is missing; `./dev.sh start` runs it first. It refuses the production database. |
 | `check_health [--notify]` | The worker's run now (the checks and the host scan), then prints what needs attention. |
 | `notify_test` | Sends a test message on every channel set up. |
 | `sync_github` | Runs the GitHub sync now. |

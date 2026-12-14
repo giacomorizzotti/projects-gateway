@@ -461,6 +461,28 @@ class RefreshDevDbTests(TestCase):
                 call_command('refresh_dev_db', source=live, verbosity=0)
 
 
+class MigrateDevDbTests(TestCase):
+    def test_refuses_without_debug(self):
+        with self.assertRaisesMessage(CommandError, 'DEBUG is off'):
+            call_command('migrate_dev_db', verbosity=0)                     # tests run with DEBUG off
+
+    def test_refuses_the_live_database(self):
+        from django.test import override_settings
+        live = settings.REPO_DIR / 'data' / 'gateway.sqlite3'
+        with override_settings(DEBUG=True), \
+             mock.patch('catalog.management.commands.refresh_dev_db.dev_database', return_value=live), \
+             self.assertRaisesMessage(CommandError, 'point at the live database'):
+            call_command('migrate_dev_db', verbosity=0)
+
+    def test_quiet_when_up_to_date(self):
+        from io import StringIO
+        from django.test import override_settings
+        out = StringIO()
+        with override_settings(DEBUG=True):
+            call_command('migrate_dev_db', stdout=out)
+        self.assertEqual(out.getvalue(), '')
+
+
 class SpaFallbackTests(TestCase):
     def test_frontend_routes_get_index_or_503(self):
         resp = self.client.get('/projects/rental-shop')

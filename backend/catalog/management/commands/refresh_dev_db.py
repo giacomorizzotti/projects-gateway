@@ -11,6 +11,7 @@ tree: migrations the live database doesn't have yet are applied to the copy only
 Everything only in the dev copy is lost. The command refuses to run when the settings point
 at the live file itself.
 """
+import os
 import sqlite3
 from pathlib import Path
 
@@ -22,6 +23,20 @@ from django.db import connections
 
 def dev_database():
     return Path(settings.DATABASES['default']['NAME'])
+
+
+def check_dev_database():
+    """The dev database, or CommandError when DEBUG is off (production) or the settings point at
+    the live file: what seed_dev_data and migrate_dev_db refuse to touch."""
+    target = dev_database()
+    live = settings.REPO_DIR / 'data' / 'gateway.sqlite3'
+    if not settings.DEBUG:
+        raise CommandError('DEBUG is off: this looks like production. The dev server runs with '
+                           'DJANGO_DEBUG=True.')
+    if os.path.realpath(target) == os.path.realpath(live):      # (no stat: data/ may be unreadable)
+        raise CommandError(f'The settings point at the live database itself ({target}): '
+                           'set DATA_DIR in .env to the dev folder (data/dev) first.')
+    return target
 
 
 def copy_database(source, target):

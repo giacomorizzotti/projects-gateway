@@ -10,7 +10,7 @@ This repository is public. A deployment's own notes (its server, host names, cli
 backend/    Django 5.2 LTS + DRF, SQLite (data/gateway.sqlite3)
   gateway/    settings (everything from the repo-root .env), urls, the SPA fallback view
   accounts/   login: the OIDC provider's discovery document (oidc.py), Bearer tokens checked at its userinfo, Identity (the provider account each user is bound to); add_user
-  catalog/    models, API, import_inventory, seed_dev_data, refresh_dev_db, the worker command
+  catalog/    models, API, import_inventory, seed_dev_data, refresh_dev_db, migrate_dev_db, the worker command
   monitoring/ live status: health checks, the host scan, "needs attention" (/api/status/), notifications
   backups/    the backup planner: targets, jobs, runs, agents; the agents' own API (/api/agent/…)
   domains/    the domains owned or renewed: registry lookups (RDAP, WHOIS for .it), expiry in "needs attention"
@@ -38,6 +38,7 @@ cd backend
 DJANGO_DEBUG=True DATA_DIR=<scratch dir> ../venv/bin/python manage.py test   # as a user that can't read .env
 ../venv/bin/python manage.py seed_dev_data [--user <name>]   # the dev database ← the demo (seed/demo.yaml + made-up status); keeps the logins
 ../venv/bin/python manage.py refresh_dev_db            # the dev database ← a snapshot of the live one instead, then migrated
+../venv/bin/python manage.py migrate_dev_db            # the dev database ← its missing migrations (dev.sh start runs it first); quiet when none
 ../venv/bin/python manage.py import_inventory [file]   # seed an EMPTY catalog from YAML (default: the demo; refuses otherwise)
 ../venv/bin/python manage.py add_user <provider username> --name "Full Name" [--rebind]
 ../venv/bin/python manage.py sync_github               # needs GITHUB_OWNER and GITHUB_TOKEN in .env
@@ -62,6 +63,7 @@ docker compose exec -T app python manage.py shell -c "…"   # change the produc
 
 - `./data/gateway.sqlite3` is the **production** catalog where the containers run (compose sets `DATA_DIR=/data`, i.e. `./data`). A dev server on the same machine uses `DATA_DIR` in `.env` (e.g. `data/dev`). Never point the dev server at the live file.
 - **Dev runs on invented data**: `seed_dev_data` replaces the dev database with `seed/demo.yaml` (two made-up clients, three platforms on the documentation IP ranges, seven projects, `.example` domains) plus live status made up around it, so every page and every kind of "needs attention" item has something to show: a site down, one failing, a certificate and two domains near expiry, a failed backup, a failed unit, repos with changes or unpushed commits, an nginx site in no project. The demo's home server takes the slug `SCAN_PLATFORM` names. It keeps the users already there (the logins) and the default groups and categories, and refuses without DEBUG or when the settings point at the live file. No worker runs in dev, and `check_health` there would mark the `.example` sites down (they don't resolve).
+- **The dev database follows the code**: `./dev.sh start` runs `migrate_dev_db` first, even when the servers are already up (nothing else migrates it: production's containers migrate themselves, and the dev server doesn't; a table it lacked was a 500 on every docs request, 2026-12-14). It shares `seed_dev_data`'s guards (`check_dev_database`: DEBUG on, never the live file).
 - `refresh_dev_db` copies the real catalog instead, only to debug what only real data shows: it reads the live DB through SQLite's backup API (it's in WAL mode, so never `cp` it while the app runs), writes it into the dev database, then migrates it. It refuses when DATA_DIR points at the live file.
 - **The tests run on `seed/demo.yaml` too** (import_inventory's default): keep the demo and the tests in step.
 

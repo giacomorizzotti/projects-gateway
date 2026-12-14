@@ -8,6 +8,7 @@
 # Both listen on this machine only. Never add --host to Vite: a dev server open to the
 # internet runs whatever it's asked to.
 # Django reads .env, so DATA_DIR points it at the dev database (data/dev), never the live one.
+# start migrates that database first (manage.py migrate_dev_db, which refuses the live one).
 # Their logs and process ids are in $RUN, private to you.
 set -euo pipefail
 
@@ -61,12 +62,15 @@ status() {
 case ${1:-} in
   start)
     mkdir -p -m 700 "$RUN"
+    [ -x venv/bin/python ] || die "no venv: python3 -m venv venv && venv/bin/pip install -r backend/requirements.txt"
+    # The dev database follows the code, even with the servers already up: a migration added
+    # since it was last migrated would be a missing table, a 500. It refuses the live database.
+    (cd backend && ../venv/bin/python manage.py migrate_dev_db) || die "the dev database wasn't migrated (see above)"
     alive backend && alive frontend && { status; exit 0; }
     halt backend; halt frontend          # a half-started pair: start both again
     for port in $BACKEND_PORT $FRONTEND_PORT; do
       listening "$port" && die "port $port is taken by something else: see  ss -ltnp 'sport = :$port'"
     done
-    [ -x venv/bin/python ] || die "no venv: python3 -m venv venv && venv/bin/pip install -r backend/requirements.txt"
     [ -d frontend/node_modules ] || die "no node_modules: (cd frontend && npm ci)"
     launch backend backend ../venv/bin/python manage.py runserver "127.0.0.1:$BACKEND_PORT"
     wait_for backend $BACKEND_PORT || { halt backend; exit 1; }
