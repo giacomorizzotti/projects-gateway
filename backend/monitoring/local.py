@@ -278,13 +278,13 @@ def _times(n):
 
 
 def security_attention(add, now, security, where, platform):
-    """What the 2026-11 intrusion did, should it happen again (deploy/scan_local.py,
-    scan_security). Events are red for SECURITY_WINDOW after the latest one: a refused sudo, a
-    container started under a name docker made up (`docker run` without --name), an SSH login
-    with a password or as root. Their key holds the latest event's time, so each new one is
-    announced; ageing out isn't (notify.QUIET_WHEN_CLEARED). An SSH key that isn't in
-    SSH_KNOWN_KEYS, in an authorized_keys file or used to log in, stays red until it's removed
-    or listed. Events before SECURITY_SINCE are ignored."""
+    """Security traces from the host scan (deploy/scan_local.py, scan_security). Events are red for
+    SECURITY_WINDOW after the latest one: a refused sudo, a container started under a name docker
+    made up (`docker run` without --name), an SSH login with a password or as root. Their key holds
+    the latest event's time, so each new one is announced; ageing out isn't
+    (notify.QUIET_WHEN_CLEARED). An SSH key that isn't in SSH_KNOWN_KEYS, in an authorized_keys file
+    or used to log in, stays red until it's removed or listed. Events before SECURITY_SINCE are
+    ignored."""
     if security is None:
         return
     since = now - SECURITY_WINDOW
@@ -313,7 +313,7 @@ def security_attention(add, now, security, where, platform):
         names = _listing(f'{c["name"]} ({_when(c["at"])})' for c in containers)
         add(f'security:container:{containers[-1]["at"]}', 'security', 'danger',
             f'Docker container without a name started on {where}, {_times(len(containers))}',
-            f'{names}: `docker run` without --name, which is how the 2026-11 attacker became root. '
+            f'{names}: `docker run` without --name (whoever can run docker is root on the host). '
             'If it wasn’t you, see sudo journalctl -u docker and sudo docker ps -a.', platform=platform)
 
     logins = recent(security.get('ssh_logins', []))

@@ -183,7 +183,7 @@ BACKUP_UPLOAD_MAX_BYTES = int(os.environ.get('BACKUP_UPLOAD_MAX_BYTES') or 2 * 1
 # Security alerts from that scan (monitoring/local.py, security_attention). SSH_KNOWN_KEYS: the
 # keys allowed to log in, as `ssh-keygen -lf` prints them (SHA256:…); any other key found in an
 # authorized_keys file, or used to log in, is red. SECURITY_SINCE: events before this moment
-# are ignored (ISO 8601 with its offset), e.g. the traces of an incident already dealt with.
+# are ignored (ISO 8601 with its offset), e.g. traces already looked into.
 SSH_KNOWN_KEYS = env_list('SSH_KNOWN_KEYS')
 SECURITY_SINCE = env_datetime('SECURITY_SINCE')
 # The app's public address, for the links in notifications ('' = no link).
