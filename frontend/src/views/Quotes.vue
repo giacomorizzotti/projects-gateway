@@ -64,21 +64,21 @@ function created(quote) {
       <Box :size="100" v-else class="wrap-anywhere">
         <table class="data-table S">
           <thead>
-            <tr><th>Number</th><th>Date</th><th>Client</th><th>Title</th><th class="right">Total</th><th>Status</th></tr>
+            <tr><th class="grey-text dark-grey-border">Number</th><th class="grey-text dark-grey-border">Date</th><th class="grey-text dark-grey-border">Client</th><th class="grey-text dark-grey-border">Title</th><th class="right grey-text dark-grey-border">Total</th><th class="grey-text dark-grey-border">Status</th></tr>
           </thead>
           <tbody>
             <tr v-for="q in quotes" :key="q.id">
-              <td class="nowrap">
+              <td class="nowrap dark-grey-border">
                 <RouterLink :to="{ name: 'quote', params: { number: q.number } }" class="white-text underline bold">{{ q.number }}</RouterLink>
               </td>
-              <td class="nowrap">{{ formatDate(q.date) }}</td>
-              <td>{{ q.client_name || '–' }}</td>
-              <td>{{ q.title }}</td>
-              <td class="right nowrap">
+              <td class="nowrap white-text dark-grey-border">{{ formatDate(q.date) }}</td>
+              <td class="white-text dark-grey-border">{{ q.client_name || '–' }}</td>
+              <td class="white-text dark-grey-border">{{ q.title }}</td>
+              <td class="right nowrap white-text dark-grey-border">
                 {{ euro(q.totals.counted.total) }}
-                <div v-if="Number(q.totals.counted.month)" class="XS muted-text">+ {{ euro(q.totals.counted.month, 'month') }}</div>
+                <div v-if="Number(q.totals.counted.month)" class="XS light-grey-text">+ {{ euro(q.totals.counted.month, 'month') }}</div>
               </td>
-              <td class="nowrap"><span :class="[STATUS_BOX[q.status], 'XS m-0']">{{ STATUS_LABEL[q.status] }}</span></td>
+              <td class="nowrap dark-grey-border"><span :class="[STATUS_BOX[q.status], 'XS m-0']">{{ STATUS_LABEL[q.status] }}</span></td>
             </tr>
           </tbody>
         </table>

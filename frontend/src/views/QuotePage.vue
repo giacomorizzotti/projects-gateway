@@ -198,4 +198,13 @@ const printRoute = computed(() => router.resolve({ name: 'quote-print', params: 
 .quote-row + .quote-row {
   border-top: 1px solid var(--dark-grey);
 }
+.data-table {
+  thead {
+    tr {
+      th {
+        color: var(--white);
+      }
+    }
+  }
+}
 </style>

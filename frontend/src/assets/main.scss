@@ -105,6 +105,19 @@ $entities: (
     }
 }
 
+// Disabled buttons on the dark page. mini greys them with --light-grey, made for a white page: its
+// dark mode swaps that token to a dark grey, but the gateway keeps mini's light tokens and paints
+// the page itself (Main's black-bg). Modals render outside Main, so they keep mini's look; so do
+// the light panels inside it (fw-bg, white-bg).
+.black-bg :is(button, .btn, .button):disabled:not(:is(.fw-bg, .white-bg) *) {
+    &, &:hover {
+        background: var(--dark-grey);
+        border-color: var(--dark-grey);
+        color: var(--grey);
+        box-shadow: none;
+    }
+}
+
 .tab-bar {
     box-shadow: inset 0 -1px 0 var(--dark-grey);
 }
@@ -141,23 +154,6 @@ h1, h2, h3, h4, h5, h6, p, ul li, ol li {
     color: var(--main-color);
 }
 
-// mini has no table styles: a plain, readable data table.
-.data-table {
-    width: 100%;
-    border-collapse: collapse;
-
-    th, td {
-        text-align: left;
-        vertical-align: top;
-        padding: 0.5rem 0.75rem 0.5rem 0;
-        border-bottom: 1px solid var(--light-grey);
-    }
-
-    th {
-        font-weight: 600;
-        white-space: nowrap;
-    }
-}
 
 // Long URLs and paths must wrap instead of widening the page.
 .wrap-anywhere {

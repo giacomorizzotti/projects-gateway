@@ -175,9 +175,9 @@ const groupHint = g => (g.block_count ? `${plural(g.block_count, 'block is', 'bl
               <table v-if="b.lines.length" class="data-table XS mt-05">
                 <tbody>
                   <tr v-for="(l, li) in b.lines" :key="li">
-                    <td>{{ l.label }}<div v-if="l.detail" class="muted-text">{{ l.detail }}</div></td>
-                    <td class="nowrap">{{ l.when === 'declined' ? 'when declined' : l.when === 'both' ? 'either way' : '' }}</td>
-                    <td class="right nowrap">{{ euro(l.amount, l.unit) }}</td>
+                    <td class="white-text dark-grey-border">{{ l.label }}<div v-if="l.detail" class="light-grey-text">{{ l.detail }}</div></td>
+                    <td class="nowrap light-grey-text dark-grey-border">{{ l.when === 'declined' ? 'when declined' : l.when === 'both' ? 'either way' : '' }}</td>
+                    <td class="right nowrap white-text dark-grey-border">{{ euro(l.amount, l.unit) }}</td>
                   </tr>
                 </tbody>
               </table>
@@ -200,8 +200,5 @@ const groupHint = g => (g.block_count ? `${plural(g.block_count, 'block is', 'bl
 <style scoped>
 .nowrap {
   white-space: nowrap;
-}
-.block-row {
-  border-top: 1px solid var(--grey);
 }
 </style>
