@@ -71,6 +71,9 @@ const stateOf = row => row.item?.state || 'left_out'
 const detailOf = row => row.item?.detail || ''
 
 const busy = ref(false)
+// Bumped after each change: the state chips are drawn again from the data, so a refused change
+// doesn't leave the clicked chip looking chosen (a :checked that didn't change isn't re-applied).
+const rendered = ref(0)
 async function setState(row, state) {
   busy.value = true
   try {
@@ -81,6 +84,7 @@ async function setState(row, state) {
     error.value = e.message
   } finally {
     busy.value = false
+    rendered.value++
   }
 }
 
@@ -152,26 +156,29 @@ const printRoute = computed(() => router.resolve({ name: 'quote-print', params: 
         <Box v-for="s in sections" :key="s.name" :size="100" class="wrap-anywhere">
           <div class="fb-bg p-2">
             <h2 class="mt-0 mb-05">{{ s.name }}</h2>
-            <div v-for="row in s.rows" :key="row.key" class="quote-row pt-05 pb-05">
-              <div class="flex flex-wrap justify-content-between align-items-center gap-05">
+            <div v-for="row in s.rows" :key="row.key" class="quote-row py-075">
+              <div class="flex flex-wrap justify-content-between align-items-center gap-05 mb-075">
                 <div>
-                  <span :class="['bold', { 'light-grey-text': stateOf(row) === 'left_out' }]">{{ row.title }}</span>
+                  <span :class="['bold grey-text', { 'light-grey-text': stateOf(row) === 'left_out' }]">{{ row.title }}</span>
                   <span v-if="row.item && !row.block" class="XS muted-text"> · no longer in the library</span>
                 </div>
-                <span class="flex align-items-center gap-05">
-                  <select :value="stateOf(row)" :disabled="busy" class="S" :aria-label="`${row.title}: in this quotation`"
-                          @change="setState(row, $event.target.value)">
-                    <option v-for="st in STATES" :key="st.value" :value="st.value">{{ st.label }}</option>
-                  </select>
+                <span class="flex flex-wrap align-items-center gap-05">
+                  <span :key="`${row.key}-${rendered}`" class="flex flex-wrap gap-05" role="radiogroup"
+                        :aria-label="`${row.title}: in this quotation`">
+                    <label v-for="st in STATES" :key="st.value" class="chip XS" :title="st.help">
+                      <input type="radio" :name="`state-${row.key}`" :value="st.value" :checked="stateOf(row) === st.value"
+                             :disabled="busy" @change="setState(row, st.value)"> {{ st.label }}
+                    </label>
+                  </span>
                   <EditButton v-if="row.item" :label="`Edit ${row.title} in this quotation`" @click="editingItem = row.item"/>
                 </span>
               </div>
               <template v-if="stateOf(row) !== 'left_out'">
+                <span :class="[STATE_BOX[row.item.state], 'XS b-rad-20 m-0 me-05']" v-if="row.item.state === 'optional'">optional</span>
                 <p v-if="detailOf(row)" class="S light-grey-text m-0 mt-025">Dettagli: {{ detailOf(row) }}</p>
                 <p v-for="(l, li) in row.item.shown_lines" :key="li" class="S m-0 mt-025 flex justify-content-between gap-1">
                   <span>{{ l.label }}<span v-if="l.detail" class="muted-text"> · {{ l.detail }}</span></span>
-                  <span class="nowrap">
-                    <span :class="[STATE_BOX[row.item.state], 'XS m-0 me-05']" v-if="row.item.state === 'optional'">optional</span>
+                  <span class="">
                     {{ euro(l.amount, l.unit) }}
                   </span>
                 </p>
@@ -188,10 +195,7 @@ const printRoute = computed(() => router.resolve({ name: 'quote-print', params: 
 </template>
 
 <style scoped>
-.nowrap {
-  white-space: nowrap;
-}
 .quote-row + .quote-row {
-  border-top: 1px solid var(--grey);
+  border-top: 1px solid var(--dark-grey);
 }
 </style>

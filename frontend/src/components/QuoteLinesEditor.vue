@@ -26,7 +26,7 @@ function move(i, delta) {
 
 <template>
   <div>
-    <div v-for="(line, i) in lines" :key="i" class="quote-line-row fb-bg b-rad-5 p-05 mb-05">
+    <div v-for="(line, i) in lines" :key="i" class="quote-line-row b-rad-5 p-05 mb-05">
       <div class="flex flex-wrap gap-05 align-items-end">
         <label class="XS flex-grow">Label
           <input :id="`${idPrefix}-label-${i}`" v-model="line.label" class="w-100" maxlength="120" required>
