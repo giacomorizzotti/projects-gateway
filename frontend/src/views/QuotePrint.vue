@@ -50,11 +50,11 @@ const hasOptional = computed(() => totals.value && (Number(totals.value.optional
         <p class="quote-number">Preventivo {{ quote.number }} · {{ date }}</p>
       </header>
 
-      <section v-if="quote.billing">
+      <section v-if="quote.billing" class="client">
         <h3>Cliente</h3>
         <MarkdownText :text="quote.billing" :markdown="true"/>
       </section>
-      <MarkdownText v-if="quote.intro" :text="quote.intro" :markdown="true"/>
+      <MarkdownText v-if="quote.intro" :text="quote.intro" :markdown="true" class="intro"/>
 
       <section v-for="g in groups" :key="g.name">
         <h2>{{ g.name }}</h2>
@@ -147,13 +147,27 @@ const hasOptional = computed(() => totals.value && (Number(totals.value.optional
 }
 .quote-print h2 {
   font-size: 15pt;
-  margin: 8mm 0 2mm;
+  margin: 8mm 0 3mm;
   border-bottom: 1px solid #999;
   padding-bottom: 1mm;
 }
 .quote-print h3 {
   font-size: 12pt;
-  margin: 5mm 0 1mm;
+  margin: 6mm 0 1.5mm;
+}
+.quote-print p {
+  margin: 0 0 2.5mm;
+}
+/* mini gives a heading that opens its box no top margin (!important), and here every section
+   and every item opens with one: the space above them goes on the section and the item. */
+.quote-print section {
+  margin-top: 10mm;
+}
+.quote-print .quote-item + .quote-item {
+  margin-top: 6mm;
+}
+.quote-print .client, .quote-print .intro {
+  margin-bottom: 8mm;
 }
 .quote-print .quote-number {
   color: #555;
