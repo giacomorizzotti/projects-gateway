@@ -181,7 +181,8 @@ class QuoteSerializer(serializers.ModelSerializer):
         model = Quote
         fields = ['id', 'number', 'date', 'client', 'client_name', 'billing', 'title', 'intro', 'issuer',
                   'validity_days', 'payment_terms', 'tax_note', 'status', 'created_at', 'updated_at', 'items', 'totals']
-        read_only_fields = ['number', 'created_at', 'updated_at']
+        read_only_fields = ['created_at', 'updated_at']
+        extra_kwargs = {'number': {'required': False}}
 
     def get_totals(self, obj):
         return totals_data(obj.items.all())
@@ -189,7 +190,27 @@ class QuoteSerializer(serializers.ModelSerializer):
     def validate_title(self, value):
         return value.strip()
 
+    def validate_number(self, value):
+        value = value.strip()
+        if not compose.NUMBER.fullmatch(value):
+            raise serializers.ValidationError('In the form Q-2026-001: the year, then at least three digits.')
+        others = Quote.objects.filter(number=value)
+        if self.instance:
+            others = others.exclude(pk=self.instance.pk)
+        if others.exists():
+            raise serializers.ValidationError(f'{value} is another quotation’s number.')
+        return value
+
     def create(self, validated_data):
-        # Only the fields sent are here: the rest come from the client and the settings (compose).
+        # Only the fields sent are here: the rest come from the client and the settings (compose),
+        # the number too: a new quotation always gets the next one.
+        validated_data.pop('number', None)
         validated_data.setdefault('date', datetime.date.today())
         return compose.new_quote(**validated_data)
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        number = validated_data.get('number')
+        if number and number != instance.number:
+            compose.claim_number(number)
+        return super().update(instance, validated_data)

@@ -19,7 +19,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['close', 'saved', 'deleted'])
 
-const FIELDS = ['client', 'title', 'date', 'status', 'billing', 'issuer', 'intro', 'validity_days', 'payment_terms', 'tax_note']
+const FIELDS = ['number', 'client', 'title', 'date', 'status', 'billing', 'issuer', 'intro', 'validity_days', 'payment_terms', 'tax_note']
 const catalog = useCatalogStore()
 const form = useForm(FIELDS)
 const data = reactive({})
@@ -32,6 +32,7 @@ watch(() => props.visible, (visible) => {
   toolbar.value = true
   const q = props.quote
   Object.assign(data, {
+    number: q?.number ?? '',
     client: q?.client ?? null,
     title: q?.title ?? '',
     date: q?.date ?? today(),
@@ -50,6 +51,7 @@ const clients = computed(() => [...catalog.clients].sort((a, b) => a.name.locale
 async function save() {
   let saved = null
   // A new one: only what's typed, so the rest comes from the client and the settings.
+  // A new one gets the next number by itself: the field is only there when editing.
   const body = props.quote ? { ...data } : { client: data.client, title: data.title, date: data.date, issuer: data.issuer, intro: data.intro }
   const ok = await form.run(async () => {
     saved = props.quote
@@ -78,12 +80,17 @@ const deleteMessage = computed(() => props.quote
           <input id="qf-title" v-model.trim="data.title" class="w-100" maxlength="150" required>
         </Field>
       </Box>
+      <Box v-if="quote" :size="33" class="py-0">
+        <Field label="Number" id="qf-number" :error="form.errors.value.number" help="Q-2026-001: never one another quotation has.">
+          <input id="qf-number" v-model.trim="data.number" class="w-100" maxlength="20" required pattern="Q-\d{4}-\d{3,}">
+        </Field>
+      </Box>
       <Box :size="33" class="py-0">
         <Field label="Date" id="qf-date" :error="form.errors.value.date" :help="quote ? 'The number keeps its year.' : 'Its year starts the number.'">
           <input id="qf-date" v-model="data.date" type="date" class="w-100" required>
         </Field>
       </Box>
-      <Box :size="quote ? 66 : 100" class="py-0">
+      <Box :size="quote ? 33 : 100" class="py-0">
         <Field label="Client" id="qf-client" :error="form.errors.value.client"
                :help="quote ? '' : 'Its billing details (Settings → Clients) are copied in.'">
           <select id="qf-client" v-model="data.client" class="w-100">

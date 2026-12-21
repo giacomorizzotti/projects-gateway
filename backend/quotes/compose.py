@@ -1,6 +1,8 @@
 """Making quotations: a number, the settings' defaults and the always-included blocks for a new
 one; a block copied into one, its placeholders filled. The API, the demo seed and the tests all
 go through here, so a quotation is made the same way everywhere."""
+import re
+
 from django.db import transaction
 
 from .models import Quote, QuoteBlock, QuoteItem, QuoteLine, QuoteNumber, QuoteSettings
@@ -15,6 +17,21 @@ def next_number(year):
         counter.last += 1
         counter.save(update_fields=['last'])
     return f'Q-{year}-{counter.last:03d}'
+
+
+# The form every number has: the API's and the pages' routes match it, and string order sorts it.
+NUMBER = re.compile(r'Q-(\d{4})-(\d{3,})')
+
+
+def claim_number(number):
+    """A number typed by hand: the year's counter moves up to it, so next_number never gives it
+    again. It never moves down: a number given once, even to a quotation since deleted, stays used."""
+    year, n = (int(part) for part in NUMBER.fullmatch(number).groups())
+    with transaction.atomic():
+        counter, _ = QuoteNumber.objects.select_for_update().get_or_create(year=year)
+        if n > counter.last:
+            counter.last = n
+            counter.save(update_fields=['last'])
 
 
 def fill(text, quote):

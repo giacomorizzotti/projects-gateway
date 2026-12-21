@@ -140,6 +140,20 @@ class QuoteTests(TestCase):
         self.assertEqual(titles(draft)[2:], ['Testing', 'Development', 'Design'])
         self.assertEqual(titles(sent), sent_before)
 
+    def test_the_number_can_be_changed_by_hand(self):
+        number = self.make()['number']                                       # Q-2026-002
+        changed = self.api.patch(f'/api/quotes/{number}/', {'number': 'Q-2026-010'}, format='json')
+        self.assertEqual((changed.status_code, changed.json()['number']), (200, 'Q-2026-010'))
+        self.assertEqual(self.make()['number'], 'Q-2026-011')               # the counter moved past it
+        lower = self.api.patch('/api/quotes/Q-2026-010/', {'number': 'Q-2026-005'}, format='json')
+        self.assertEqual(lower.status_code, 200)
+        self.assertEqual(self.make()['number'], 'Q-2026-012')               # ...and never back
+        for taken in ('Q-2026-001', 'Q-2026-1', 'q-2026-006', 'Q/2026/005', ''):   # the seed's; too short; not the form
+            self.assertEqual(self.api.patch('/api/quotes/Q-2026-005/', {'number': taken}, format='json').status_code,
+                             400, taken)
+        made = self.make(number='Q-2026-900')                                # a new one gets the next number anyway
+        self.assertEqual(made['number'], 'Q-2026-013')
+
     def test_settings_are_one_row(self):
         self.api.patch('/api/quote-settings/', {'validity_days': 45}, format='json')
         self.assertEqual(self.api.get('/api/quote-settings/').json()['validity_days'], 45)

@@ -96,6 +96,12 @@ async function saved() {
   editingItem.value = null
   await load()
 }
+// A new number is a new address: go there (the watch on the number loads it), or the old one 404s.
+function quoteSaved(quote) {
+  if (quote.number === props.number) return saved()
+  editingQuote.value = false
+  router.replace({ name: 'quote', params: { number: quote.number } })
+}
 function deleted() {
   editingQuote.value = false
   router.push({ name: 'quotes' })
@@ -191,7 +197,7 @@ const printRoute = computed(() => router.resolve({ name: 'quote-print', params: 
       </template>
     </Boxes>
 
-    <QuoteForm :visible="editingQuote" :quote="quote" @close="editingQuote = false" @saved="saved" @deleted="deleted"/>
+    <QuoteForm :visible="editingQuote" :quote="quote" @close="editingQuote = false" @saved="quoteSaved" @deleted="deleted"/>
     <QuoteItemForm :visible="!!editingItem" :item="editingItem" @close="editingItem = null" @saved="saved"/>
   </Container>
 </template>
