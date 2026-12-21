@@ -12,6 +12,7 @@ urlpatterns = [
     path('api/', include('domains.urls')),
     path('api/', include('standards.urls')),
     path('api/', include('projectdocs.urls')),
+    path('api/', include('quotes.urls')),
 ]
 
 if settings.DEBUG:

@@ -7,6 +7,7 @@ truth. With --force it updates an existing catalog instead. Seeded objects get t
 updated, and seeded projects/platforms get their environments, links and dependencies
 REPLACED, so edits made in the gateway to those would be lost.
 """
+from decimal import Decimal
 from pathlib import Path
 
 import yaml
@@ -18,6 +19,8 @@ from django.utils.text import slugify
 
 from catalog.models import (Client, Dependency, Environment, Link, Platform, Project, Repository,
                             Service, Technology)
+from quotes import compose
+from quotes.models import Quote, QuoteBlock, QuoteBlockLine, QuoteGroup, QuoteSettings
 from standards.models import Standard
 
 PLATFORM_FIELDS = ['name', 'kind', 'provider', 'location', 'public_ips', 'dynamic_dns', 'hostnames',
@@ -81,8 +84,13 @@ class Command(BaseCommand):
                                          {'category': t.get('category', 'other')})
 
         clients = {}
-        for name in data.get('clients', []):
-            clients[name] = self.save(Client, {'name': name}, {'slug': slugify(name)})
+        for c in data.get('clients', []):
+            # A name, or {name, billing}: the billing details its quotations copy.
+            name = c if isinstance(c, str) else c['name']
+            values = {'slug': slugify(name)}
+            if isinstance(c, dict) and 'billing' in c:
+                values['billing'] = c['billing']
+            clients[name] = self.save(Client, {'name': name}, values)
 
         platforms = {}
         for p in data.get('platforms', []):
@@ -160,9 +168,58 @@ class Command(BaseCommand):
             standard.projects.set([self.get(projects, n, 'project', where) for n in st.get('projects', [])])
             standards.append(standard)
 
+        quote_blocks, quotes = self.load_quotes(data, clients, services)
+
         return {
             'platforms': len(platforms), 'clients': len(clients), 'technologies': len(techs),
             'repositories': len(repos), 'projects': len(projects),
             'environments': Environment.objects.filter(project__in=projects.values()).count(),
             'dependencies': dependency_count, 'services': len(services), 'standards': len(standards),
+            'quote blocks': quote_blocks, 'quotes': quotes,
         }
+
+    def load_quotes(self, data, clients, services):
+        """The quotations' settings and library (groups, blocks and their lines), then quotations
+        made from them the way the app makes them (quotes/compose.py). A quotation already there
+        (by title) is left alone: its number was given once."""
+        if 'quote_settings' in data:
+            row = QuoteSettings.load()
+            for field, value in self.pick(data['quote_settings'], ['tax_note', 'validity_days', 'payment_terms']).items():
+                setattr(row, field, value)
+            row.full_clean()
+            row.save()
+
+        blocks = {}
+        for gi, g in enumerate(data.get('quote_groups', []), 1):
+            group = self.save(QuoteGroup, {'name': g['name']}, {'position': gi})
+            for bi, b in enumerate(g.get('blocks', []), 1):
+                where = f'quote block {g["name"]} / {b["title"]}'
+                values = self.pick(b, ['body', 'always', 'detail_included', 'detail_declined', 'price_heading'])
+                values['position'] = bi
+                values['service'] = self.get(services, b['service'], 'service', where) if b.get('service') else None
+                block = self.save(QuoteBlock, {'group': group, 'title': b['title']}, values)
+                block.lines.all().delete()
+                for li, line in enumerate(b.get('lines', []), 1):
+                    values = self.pick(line, ['label', 'detail', 'hours', 'unit', 'when'])
+                    values['amount'] = Decimal(str(line.get('amount', 0)))
+                    self.save(QuoteBlockLine, {'block': block, 'position': li}, values)
+                blocks[f'{g["name"]} / {b["title"]}'] = block
+
+        made = 0
+        for q in data.get('quotes', []):
+            if Quote.objects.filter(title=q['title']).exists():
+                continue
+            where = f'quote {q["title"]}'
+            client = self.get(clients, q['client'], 'client', where) if q.get('client') else None
+            quote = compose.new_quote(title=q['title'], date=q['date'], client=client,
+                                      **self.pick(q, ['intro', 'issuer', 'status']))
+            for it in q.get('items', []):
+                block = self.get(blocks, it['block'], 'quote block', where)
+                item = quote.items.filter(block=block).first()
+                if item:
+                    item.state = it['state']
+                    item.save(update_fields=['state'])
+                else:
+                    compose.add_block(quote, block, it['state'])
+            made += 1
+        return len(blocks), made

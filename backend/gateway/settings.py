@@ -65,6 +65,7 @@ INSTALLED_APPS = [
     'domains',
     'standards',
     'projectdocs',
+    'quotes',
     'connector',
 ]
 # The Django admin uses its own password login, separate from the auth server:

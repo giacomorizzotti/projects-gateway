@@ -83,7 +83,7 @@ class ClientSerializer(AutoSlugMixin, serializers.ModelSerializer):
 
     class Meta:
         model = Client
-        fields = ['id', 'name', 'slug', 'project_count', 'domain_count']
+        fields = ['id', 'name', 'slug', 'billing', 'project_count', 'domain_count']
 
     def get_project_count(self, obj):
         return _count(obj, 'project_count', 'projects')

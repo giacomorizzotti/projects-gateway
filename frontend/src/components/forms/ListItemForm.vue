@@ -1,7 +1,7 @@
 <script setup>
 // Create (item = null) or edit one entry of a simple list on the Settings page: a project
 // group, a client, a technology… `fields` says what it has:
-//   [{ key, label, type: 'text' | 'select' | 'checkbox', options: [{ value, label }], help }]
+//   [{ key, label, type: 'text' | 'textarea' | 'select' | 'checkbox', options: [{ value, label }], help, required }]
 // Saved through `endpoint` (e.g. 'groups/'): POST to create, PATCH/DELETE `endpoint + id/`.
 import { reactive, watch } from 'vue'
 import FormModal from '@/components/forms/FormModal.vue'
@@ -57,7 +57,8 @@ async function remove() {
         <select v-if="f.type === 'select'" :id="`li-${f.key}`" v-model="data[f.key]" class="w-100">
           <option v-for="o in f.options" :key="o.value" :value="o.value">{{ o.label }}</option>
         </select>
-        <input v-else :id="`li-${f.key}`" v-model.trim="data[f.key]" class="w-100" required>
+        <textarea v-else-if="f.type === 'textarea'" :id="`li-${f.key}`" v-model="data[f.key]" class="w-100" rows="4"></textarea>
+        <input v-else :id="`li-${f.key}`" v-model.trim="data[f.key]" class="w-100" :required="f.required !== false">
       </Field>
     </template>
     <p v-if="item && hint" class="S muted-text">{{ hint }}</p>

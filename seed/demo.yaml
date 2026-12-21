@@ -6,7 +6,12 @@
 # the host scan describes. The tests use this catalog too.
 
 clients:
-  - Northwind Bakery
+  # A name, or a name with the billing details its quotations copy (Markdown).
+  - name: Northwind Bakery
+    billing: |
+      **Northwind Bakery Ltd**
+      1 Example Street, 00000 Example City
+      VAT 00000000000
   - Acme Rentals
 
 technologies:
@@ -211,3 +216,105 @@ standards:
     body: |
       - Their interface text is in English and Spanish.
       - Payments only through Pay Demo; its sandbox keys only in TEST.
+
+# Quotations: the settings, the library (groups of blocks, each with its default price lines) and
+# one quotation made from it. {client}, {project} and {date} are filled when a block is copied.
+# The printed document's own labels are Italian, like the real quotations' readers.
+quote_settings:
+  validity_days: 30
+  payment_terms: |
+    30% when the quotation is accepted, the rest at go-live.
+  tax_note: Example tax note, printed under the total.
+
+quote_groups:
+  - name: How we work
+    blocks:
+      - title: Design
+        always: true
+        body: |
+          A custom interface for {client}, responsive on every screen. You approve it at each milestone.
+        lines:
+          - {label: Layout, detail: Page templates and style sheets., amount: 480}
+      - title: Development
+        always: true
+        body: |
+          A site on a CMS, shaped around {project}: content types, a clear back office, a contact form.
+        lines:
+          - {label: CMS site, detail: WordPress with mini and custom plugins., amount: 1500}
+      - title: Testing
+        always: true
+        body: |
+          Tested before the go-live; small fixes for 30 days after it.
+  - name: Technical infrastructure
+    blocks:
+      - title: Domain
+        body: |
+          One domain for a year, renewed with the hosting.
+        detail_included: A domain is included.
+        detail_declined: No domain was requested.
+        price_heading: Technical infrastructure
+        lines:
+          - {label: Domain, detail: One domain, yearly., amount: 20, unit: year}
+          - {label: Domain, detail: No domain., amount: 0, unit: year, when: declined}
+      - title: Hosting
+        service: example-hosting
+        body: |
+          Yearly hosting: web space, a database and an SSL certificate.
+        detail_included: A hosting plan is included.
+        detail_declined: No hosting plan was requested.
+        lines:
+          - {label: Hosting, detail: Yearly plan., amount: 120, unit: year}
+          - {label: Hosting, detail: No hosting plan., amount: 0, unit: year, when: declined}
+  - name: Privacy and cookies
+    blocks:
+      - title: Cookie banner service
+        service: cookie-banner
+        body: |
+          The privacy and cookie policies, and the consent banner, through Cookie Banner Co.
+        detail_included: The site uses Cookie Banner Co.
+        lines:
+          - {label: Policies, detail: Privacy and cookie policy set up., amount: 160}
+          - {label: Subscription, detail: The service's own fee., amount: 50, unit: year}
+  - name: Support
+    blocks:
+      - title: Basic support
+        always: true
+        body: |
+          A backup at the go-live and every quarter, restored if something outside breaks the site.
+        lines:
+          - {label: Basic, amount: 0, unit: month}
+      - title: Something more
+        body: |
+          Updates every six months, weekly backups and regular checks.
+        lines:
+          - {label: Something more, detail: Updates and weekly backups., amount: 30, unit: month}
+      - title: First SEO pass
+        body: |
+          The pages' structure, keywords and meta tags set for search engines.
+        lines:
+          - {label: First SEO pass, hours: 6, amount: 250}
+  - name: Credits
+    blocks:
+      - title: Credits
+        always: true
+        body: |
+          A "credits" line in the footer, with our details.
+
+quotes:
+  - title: Northwind Bakery website
+    client: Northwind Bakery
+    date: 2026-03-02
+    status: sent
+    issuer: |
+      **Demo Studio**
+      2 Example Road, 00000 Example City
+      VAT 11111111111 · hello@studio.example
+    intro: |
+      ## Project
+      A new website for the bakery: the shop, its products and opening hours.
+    items:
+      - {block: Technical infrastructure / Domain, state: declined}
+      - {block: Technical infrastructure / Hosting, state: included}
+      - {block: Privacy and cookies / Cookie banner service, state: included}
+      - {block: Support / Something more, state: optional}
+      - {block: Support / First SEO pass, state: optional}

@@ -50,6 +50,15 @@ A planner in the gateway, and an agent on each server.
   - The gateway takes an upload only with a one-time ticket, given at check-in to a run that's due. It names the file itself, checks its size and checksum, and writes only while a marker file is in its upload folder, so a dropped share can't fill the local disk.
   - Old uploads are deleted by age, never below the newest N, so a flood of uploads can't push the good copies out.
 
+### Quotes
+
+Economic quotations for your clients, composed from a library instead of copied from the last one, which carries the previous client's name and typos along.
+
+- **The library**: blocks of Markdown text in groups (the document's sections, in your order), each with the "details" line it shows when it's included or declined, and its default price lines: an amount that's one-off, per year or per month, optionally hours, and which state of the section shows it. A block can be in every new quotation, and can name the service it sells.
+- **A quotation** has a number (`Q-2026-001`, one sequence per year, never given twice), a date, a client (its billing details are copied in, and can be edited there), an introduction, the issuer (typed in each one) and a status. Each block of the library is included, optional (shown with its price, never in the total), declined (shown with its "not requested" line) or left out. A block is **copied** when it's added, with `{client}`, `{project}` and `{date}` filled in, so editing the library never changes a quotation already made; "Copy again from the library" refreshes one block on purpose.
+- **The total** is the one-off lines plus the first year of the yearly ones. Monthly lines are listed apart, and so are the optional ones.
+- **Print / PDF**: the document alone, laid out for A4 and in Italian, saved with the browser's Print. Validity, payment terms and a tax note come from the defaults on the Library page, copied into each new quotation.
+
 ### Claude connector
 
 An optional remote MCP server at `/mcp`. Add it once to Claude as a custom connector, and every Claude session on that account can read the catalog and keep it up to date (Claude Code included):
@@ -67,7 +76,7 @@ An optional remote MCP server at `/mcp`. Add it once to Claude as a custom conne
 
 ### Also
 
-- **Settings**: project groups (order, hidden from the dashboard), technology categories, clients, technologies, platform kinds (and whether a kind's servers renew their own certificates) and repository hostings. Each can be renamed, and deleted once nothing uses it.
+- **Settings**: project groups (order, hidden from the dashboard), technology categories, clients (with the billing details quotations copy), technologies, platform kinds (and whether a kind's servers renew their own certificates) and repository hostings. Each can be renamed, and deleted once nothing uses it.
 - **Search everything** with Ctrl+K (⌘K on a Mac) or the header's button: projects, environments (by URL, path or branch), platforms (by address or hostname), repositories (by remote or path), services, domains, technologies, clients, the standards' text, the docs' text, backup jobs, what needs attention and the pages. Every word typed must match, accents don't count, and Enter opens the best match.
 - **Installable as an app** (a PWA manifest). There's no service worker, because nothing is useful offline behind a login.
 
@@ -250,6 +259,7 @@ backend/
   backups/      the backup planner and the agents' API
   standards/    the coding standards: sections, which projects each is for, the text Claude reads
   projectdocs/  the docs of projects and platforms (Markdown)
+  quotes/       quotations: the library of blocks, numbers, copying, totals
   connector/    the Claude connector: a remote MCP server over the catalog (mcp_serve)
 frontend/       the Vue app: views, forms, stores
 deploy/         scan_local.py and backup_agent.py (run on the host), an nginx example

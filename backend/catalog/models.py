@@ -57,6 +57,9 @@ class Platform(models.Model):
 class Client(models.Model):
     name = models.CharField(max_length=100, unique=True)
     slug = models.SlugField(max_length=100, unique=True)
+    # Markdown: legal name, address, VAT number, tax code. Copied into each new quotation
+    # (quotes/): only what a quotation needs, since a tax code can be a private person's.
+    billing = models.TextField(blank=True)
 
     class Meta:
         ordering = ['name']

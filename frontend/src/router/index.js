@@ -14,6 +14,9 @@ import Backups from '@/views/Backups.vue'
 import Domains from '@/views/Domains.vue'
 import Services from '@/views/Services.vue'
 import Standards from '@/views/Standards.vue'
+import Quotes from '@/views/Quotes.vue'
+import QuoteLibrary from '@/views/QuoteLibrary.vue'
+import QuotePage from '@/views/QuotePage.vue'
 import Settings from '@/views/Settings.vue'
 import NotFound from '@/views/NotFound.vue'
 
@@ -32,6 +35,12 @@ const router = createRouter({
     { path: '/domains', name: 'domains', component: Domains },
     { path: '/services', name: 'services', component: Services },
     { path: '/standards', name: 'standards', component: Standards },
+    { path: '/quotes', name: 'quotes', component: Quotes },
+    { path: '/quotes/library', name: 'quote-library', component: QuoteLibrary },
+    { path: '/quotes/:number(Q-\\d{4}-\\d+)', name: 'quote', component: QuotePage, props: true },
+    // The document alone (App.vue shows no header): loaded on demand, so its print rules
+    // (@page, white paper) aren't on the page until a quotation is printed.
+    { path: '/quotes/:number(Q-\\d{4}-\\d+)/print', name: 'quote-print', component: () => import('@/views/QuotePrint.vue'), props: true, meta: { bare: true } },
     { path: '/settings', name: 'settings', component: Settings },
     { path: '/login', name: 'login', component: LoginView, props: { redirectRouteName: 'dashboard' }, meta: { public: true } },
     { path: '/callback', name: 'callback', component: Callback, meta: { public: true } },

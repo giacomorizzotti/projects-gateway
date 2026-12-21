@@ -112,7 +112,11 @@ const FORMS = computed(() => ({
   },
   client: {
     endpoint: 'clients/', noun: 'client',
-    fields: [{ key: 'name', label: 'Name' }],
+    fields: [
+      { key: 'name', label: 'Name' },
+      { key: 'billing', type: 'textarea', label: 'Billing details',
+        help: 'Markdown: legal name, address, VAT number, tax code. Copied into each new quotation. Only what a quotation needs.' },
+    ],
     deleteMessage: c => {
       const used = [c.project_count && plural(c.project_count, 'project', 'projects'), c.domain_count && plural(c.domain_count, 'domain', 'domains')].filter(Boolean)
       return `Delete the client ${c.name}?` + (used.length ? ` Its ${used.join(' and ')} will have no client.` : '')
