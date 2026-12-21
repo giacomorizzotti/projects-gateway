@@ -173,8 +173,15 @@ const hasOptional = computed(() => totals.value && (Number(totals.value.optional
   color: #555;
   margin: 0 0 6mm;
 }
+/* "Dettagli" says what this quotation includes: a tinted box with a dark edge, apart from the text
+   and from the notes. print-color-adjust keeps its fill on paper (browsers drop backgrounds). */
 .quote-print .detail {
-  margin-top: 1mm;
+  margin-top: 3mm;
+  padding: 2mm 3mm;
+  background: #eef0f5;
+  border-left: 3px solid #1a1a1a;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
 }
 /* A block's notes ("> " in its Markdown) are asides, not quotations: mini's blockquote is a pull
    quote, with wide padding and large quotation marks. */
