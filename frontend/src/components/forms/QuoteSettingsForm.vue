@@ -3,7 +3,7 @@
 // Changing them never rewrites a quotation already made. The issuer is typed in each one.
 import { reactive, watch } from 'vue'
 import FormModal from '@/components/forms/FormModal.vue'
-import Field from '@/components/forms/Field.vue'
+import Field from '@/mini/components/Field.vue'
 import { api } from '@/api'
 import { useForm } from '@/composables/useForm'
 

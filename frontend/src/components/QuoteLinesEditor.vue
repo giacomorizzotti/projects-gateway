@@ -6,7 +6,7 @@ import { NavArrowDown, NavArrowUp, Xmark } from '@iconoir/vue'
 import Boxes from '@/mini/components/Boxes.vue'
 import Box from '@/mini/components/Box.vue'
 import Button from '@/mini/components/Button.vue'
-import Field from '@/components/forms/Field.vue'
+import Field from '@/mini/components/Field.vue'
 import { UNITS, WHENS } from '@/utils/quotes'
 
 const lines = defineModel({ type: Array, required: true })

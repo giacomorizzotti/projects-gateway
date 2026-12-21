@@ -5,7 +5,7 @@
 // Saved through `endpoint` (e.g. 'groups/'): POST to create, PATCH/DELETE `endpoint + id/`.
 import { reactive, watch } from 'vue'
 import FormModal from '@/components/forms/FormModal.vue'
-import Field from '@/components/forms/Field.vue'
+import Field from '@/mini/components/Field.vue'
 import { api } from '@/api'
 import { useForm } from '@/composables/useForm'
 
