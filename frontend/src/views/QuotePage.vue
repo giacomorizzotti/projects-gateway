@@ -15,7 +15,8 @@ import QuoteItemForm from '@/components/forms/QuoteItemForm.vue'
 import { api } from '@/api'
 import { useCatalogStore } from '@/stores/catalog'
 import { formatDate } from '@/utils/format'
-import { STATES, STATE_BOX, STATUS_BOX, STATUS_LABEL, euro } from '@/utils/quotes'
+import { STATES, STATE_BOX, STATUS_BOX, STATUS_LABEL, euro, quoteMarkdown } from '@/utils/quotes'
+import { downloadMarkdown } from '@/utils/docs'
 
 const props = defineProps({
   number: { type: String, required: true },
@@ -125,6 +126,7 @@ const printRoute = computed(() => router.resolve({ name: 'quote-print', params: 
           </p>
           <p class="m-0 flex flex-wrap align-items-center gap-05">
             <a :href="printRoute" target="_blank" rel="noopener noreferrer" class="btn S m-0 hard">Print / PDF</a>
+            <Button size="S" invert class="m-0" @click="downloadMarkdown({ slug: quote.number, body: quoteMarkdown(quote) })">Download .md</Button>
             <RouterLink :to="{ name: 'quote-library' }" class="btn-invert S m-0">Library</RouterLink>
           </p>
           <p v-if="error" class="danger-box S mt-1">{{ error }}</p>

@@ -58,6 +58,7 @@ Economic quotations for your clients, composed from a library instead of copied 
 - **A quotation** has a number (`Q-2026-001`, one sequence per year, never given twice), a date, a client (its billing details are copied in, and can be edited there), an introduction, the issuer (typed in each one) and a status. Each block of the library is included, optional (shown with its price, never in the total), declined (shown with its "not requested" line) or left out. A block is **copied** when it's added, with `{client}`, `{project}` and `{date}` filled in, so editing the library never changes a quotation already made; "Copy again from the library" refreshes one block on purpose.
 - **The total** is the one-off lines plus the first year of the yearly ones. Monthly lines are listed apart, and so are the optional ones.
 - **Print / PDF**: the document alone, laid out for A4 and in Italian, saved with the browser's Print. Validity, payment terms and a tax note come from the defaults on the Library page, copied into each new quotation.
+- **Download .md**: the same document as one Markdown file (`<number>.md`), to keep a plain copy or paste it into another editor. Single line breaks are kept as hard breaks, as the app shows them.
 
 ### Claude connector
 

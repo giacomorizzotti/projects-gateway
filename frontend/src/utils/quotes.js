@@ -86,3 +86,65 @@ export function totalsText(part, lang = 'en') {
 export const cleanLines = lines => lines.map(({ label, detail, hours, amount, unit, when }) => ({
   label, detail: detail || '', hours: hours === '' || hours === undefined ? null : hours, amount: amount === '' ? '0' : amount, unit, when,
 }))
+
+// The app renders Markdown with single line breaks kept (mini's useMarkdown, breaks: true), so an
+// address typed on three lines shows on three. Plain Markdown joins them: end each such line with
+// two spaces (a hard break), outside code fences, so another editor shows the same lines.
+function hardBreaks(text) {
+  const lines = String(text ?? '').split('\n')
+  let fence = false
+  return lines.map((line, i) => {
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence
+    const next = lines[i + 1]
+    if (fence || next === undefined || !line.trim() || !next.trim() || line.endsWith('  ')) return line
+    return `${line}  `
+  }).join('\n')
+}
+
+// The quotation as a Markdown document: the print view's sections, in its order and with its
+// Italian words (keep the two in step), for pasting into another editor or keeping a plain copy.
+export function quoteMarkdown(quote) {
+  const cell = text => String(text ?? '').replace(/\s*\n\s*/g, ' ').replace(/\|/g, '\\|')
+  const it = (amount, unit = 'once') => euro(amount, unit, 'it')
+  const date = quote.date.split('-').reverse().join('/')
+  const out = [`# ${quote.title}`, `Preventivo ${quote.number} · ${date}`]
+  if (quote.billing) out.push('### Cliente', hardBreaks(quote.billing))
+  if (quote.intro) out.push(hardBreaks(quote.intro))
+
+  for (const group of textGroups(quote.items)) {
+    out.push(`## ${group.name}`)
+    for (const item of group.items) {
+      if (ownHeading(group, item)) out.push(`### ${item.title}${item.state === 'optional' ? ' (opzionale)' : ''}`)
+      if (item.body) out.push(hardBreaks(item.body))
+      if (item.detail) out.push(`**Dettagli:** ${item.detail}`)
+    }
+  }
+
+  const withHours = anyHours(quote.items)
+  const row = (label, hrs, detail, amount) => `| ${[label, ...(withHours ? [hrs] : []), detail, amount].join(' | ')} |`
+  const table = [
+    row('Lavorazione', 'Ore', 'Dettaglio', 'Importo'),
+    `|---|${withHours ? '---:|' : ''}---|---:|`,
+  ]
+  for (const section of priceRows(quote.items)) {
+    table.push(row(`**${cell(section.heading)}**`, '', '', ''))
+    for (const l of section.lines) {
+      table.push(row(cell(l.label) + (l.optional ? ' (opzionale)' : ''), hours(l.hours) || '-', cell(l.detail), it(l.amount, l.unit)))
+    }
+  }
+  const { counted, optional } = quote.totals
+  table.push(row('**TOTALE**', '', '', `**${it(counted.total)}**`))
+  if (Number(counted.month)) table.push(row('Canoni mensili, non inclusi nel totale', '', '', it(counted.month, 'month')))
+  if (Number(optional.total) || Number(optional.month)) {
+    const amount = it(optional.total) + (Number(optional.month) ? ` + ${it(optional.month, 'month')}` : '')
+    table.push(row('Voci opzionali, non incluse nel totale', '', '', amount))
+  }
+  out.push('## Preventivo economico', '### Dettaglio lavorazioni', table.join('\n'))
+  if (quote.tax_note) out.push(hardBreaks(quote.tax_note))
+
+  out.push('### Validità', `Validità del preventivo: ${quote.validity_days} gg dalla data del preventivo.`)
+  if (quote.payment_terms) out.push('### Modalità di pagamento', hardBreaks(quote.payment_terms))
+  out.push('---', date)
+  if (quote.issuer) out.push(hardBreaks(quote.issuer))
+  return out.map(block => block.trim()).filter(Boolean).join('\n\n') + '\n'
+}
