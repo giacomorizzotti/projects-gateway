@@ -12,7 +12,8 @@ from .serializers import (QuoteBlockSerializer, QuoteGroupSerializer, QuoteItemS
 
 
 def reorder(request, queryset, serializer, what):
-    """{"ids": [every row's id, in the new order]} → their positions, 1…n."""
+    """{"ids": [every row's id, in the new order]} → their positions, 1…n. Groups and blocks both:
+    draft quotations then follow the library's new order."""
     ids = request.data.get('ids')
     rows = {row.id: row for row in queryset}
     if not isinstance(ids, list) or sorted(ids) != sorted(rows):
@@ -22,6 +23,7 @@ def reorder(request, queryset, serializer, what):
             if rows[pk].position != position:
                 rows[pk].position = position
                 rows[pk].save(update_fields=['position'])
+        compose.follow_library()
     return Response(serializer(queryset.model.objects.all(), many=True).data)
 
 

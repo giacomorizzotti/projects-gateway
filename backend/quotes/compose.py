@@ -49,6 +49,24 @@ def new_quote(*, title, date, client=None, **fields):
     return quote
 
 
+def place(block):
+    """A block's place in a quotation: its group's position, then its own."""
+    return block.group.position * 1000 + block.position
+
+
+def follow_library():
+    """Draft quotations take the library's current order, after a reorder: each item copied from a
+    block still in the library gets that block's place again. Sent, accepted and declined ones keep
+    the order they went out with."""
+    items = QuoteItem.objects.filter(quote__status=Quote.Status.DRAFT, block__isnull=False).select_related('block__group')
+    moved = []
+    for item in items:
+        if item.position != place(item.block):
+            item.position = place(item.block)
+            moved.append(item)
+    QuoteItem.objects.bulk_update(moved, ['position'])
+
+
 def _copy(item, block, quote):
     item.group_name = block.group.name
     item.price_heading = fill(block.price_heading, quote)
@@ -56,7 +74,7 @@ def _copy(item, block, quote):
     item.body = fill(block.body, quote)
     item.detail_included = fill(block.detail_included, quote)
     item.detail_declined = fill(block.detail_declined, quote)
-    item.position = block.group.position * 1000 + block.position
+    item.position = place(block)
     item.save()
     item.lines.all().delete()
     QuoteLine.objects.bulk_create([_line(item, line, quote) for line in block.lines.all()])

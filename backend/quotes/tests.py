@@ -126,6 +126,20 @@ class QuoteTests(TestCase):
         self.assertEqual([g['id'] for g in moved], ids[::-1])
         self.assertEqual(self.api.post('/api/quote-groups/reorder/', {'ids': ids[:1]}, format='json').status_code, 400)
 
+    def test_drafts_follow_the_library_order(self):
+        draft = Quote.objects.get(number=self.make()['number'])     # the always blocks, in three groups
+        sent = Quote.objects.get(number='Q-2026-001')               # the seed's, sent
+        titles = lambda quote: list(quote.items.values_list('title', flat=True))
+        sent_before = titles(sent)
+        groups = list(QuoteGroup.objects.values_list('id', flat=True))
+        self.api.post('/api/quote-groups/reorder/', {'ids': groups[::-1]}, format='json')
+        self.assertEqual(titles(draft), ['Credits', 'Basic support', 'Design', 'Development', 'Testing'])
+        work = list(QuoteBlock.objects.filter(group__name='How we work').values_list('id', flat=True))
+        rest = list(QuoteBlock.objects.exclude(group__name='How we work').values_list('id', flat=True))
+        self.api.post('/api/quote-blocks/reorder/', {'ids': work[::-1] + rest}, format='json')
+        self.assertEqual(titles(draft)[2:], ['Testing', 'Development', 'Design'])
+        self.assertEqual(titles(sent), sent_before)
+
     def test_settings_are_one_row(self):
         self.api.patch('/api/quote-settings/', {'validity_days': 45}, format='json')
         self.assertEqual(self.api.get('/api/quote-settings/').json()['validity_days'], 45)
