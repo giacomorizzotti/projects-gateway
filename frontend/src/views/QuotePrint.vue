@@ -162,6 +162,23 @@ const hasOptional = computed(() => totals.value && (Number(totals.value.optional
 .quote-print .detail {
   margin-top: 1mm;
 }
+/* A block's notes ("> " in its Markdown) are asides, not quotations: mini's blockquote is a pull
+   quote, with wide padding and large quotation marks. */
+.quote-print blockquote {
+  margin: 2mm 0;
+  padding: 0.5mm 0 0.5mm 4mm;
+  border-left: 2px solid #bbb;
+}
+.quote-print blockquote::before,
+.quote-print blockquote::after {
+  content: none;
+}
+.quote-print blockquote :is(p, li, strong, em, a) {
+  color: #444;
+}
+.quote-print blockquote p {
+  margin: 0;
+}
 .quote-print .optional,
 .quote-print .optional :is(td, span) {
   color: #555;
