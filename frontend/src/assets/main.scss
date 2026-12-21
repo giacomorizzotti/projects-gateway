@@ -121,6 +121,14 @@ h1, h2, h3, h4, h5, h6, p, ul li, ol li {
     color: var(--white);
 }
 
+// mini's modals are white too: inside them headings, paragraphs and list items take mini's own
+// text colour back. ConfirmDialog's title and message were white on white (FormModal's "Delete?",
+// "Copy again"). :where() and the "ul li" keep this as strong as the rule above and no stronger,
+// so a colour class (muted-text, danger-box…) still wins.
+:where(.modal-content-wrapper) :is(h1, h2, h3, h4, h5, h6, p, ul li, ol li) {
+    color: var(--black);
+}
+
 // mini's autocomplete list (Autocomplete, MultiAutocomplete) is white and leaves its options'
 // colour to the page: give them mini's own text colour back.
 .autocomplete-options li {
