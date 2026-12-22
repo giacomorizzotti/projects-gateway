@@ -7,7 +7,8 @@ from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import TestCase
+from django.test import TestCase, override_settings
+import requests
 from rest_framework.test import APIClient
 
 from .models import (Dependency, Environment, Platform, PlatformKind, Project, ProjectGroup, Repository,
@@ -615,3 +616,96 @@ class GitHubSyncTests(TestCase):
     def test_needs_login(self):
         self.assertEqual(APIClient().get('/api/github/').status_code, 401)
         self.assertEqual(APIClient().post('/api/github/sync/').status_code, 401)
+
+
+JPM = 'https://jpm.example/api/'
+
+
+class FakeJpm:
+    """jpm's API as the gateway calls it: an answer per path (404 otherwise), every call recorded."""
+
+    def __init__(self, answers):
+        self.answers, self.calls = answers, []
+
+    def __call__(self, url, params=None, headers=None, timeout=None):
+        self.calls.append((url.removeprefix(JPM), params, headers))
+        status, body = self.answers.get(url.removeprefix(JPM), (404, {}))
+        return mock.Mock(status_code=status, ok=status < 400, json=lambda: body)
+
+
+@override_settings(JPM_API_URL=JPM, JPM_APP_URL='https://jpm.example/')
+class JpmTests(TestCase):
+    """A project linked to a place in jpm, and that place's open tasks, read as the signed-in user."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command('import_inventory', verbosity=0)
+        cls.user = User.objects.create(username='alice')
+
+    def setUp(self):
+        self.api = APIClient()
+        self.api.force_authenticate(self.user)
+        self.api.credentials(HTTP_AUTHORIZATION='Bearer the-users-token')
+
+    def link(self, **fields):
+        return self.api.patch('/api/projects/rental-shop/', fields, format='json')
+
+    def tasks(self, answers):
+        fake = FakeJpm(answers)
+        with mock.patch('catalog.jpm.requests.get', fake):
+            return self.api.get('/api/projects/rental-shop/jpm-tasks/'), fake
+
+    def test_a_link_is_a_kind_and_an_id_together(self):
+        self.assertEqual(self.link(jpm_kind='chapter').status_code, 400)
+        linked = self.link(jpm_kind='chapter', jpm_id=7, jpm_label=' Shop / Website ')
+        self.assertEqual((linked.status_code, linked.json()['jpm_label']), (200, 'Shop / Website'))
+        unlinked = self.link(jpm_kind='').json()
+        self.assertEqual((unlinked['jpm_kind'], unlinked['jpm_id'], unlinked['jpm_label']), ('', None, ''))
+
+    def test_open_tasks_as_the_user_soonest_due_first(self):
+        self.link(jpm_kind='chapter', jpm_id=7, jpm_label='An old name')
+        rows = [
+            {'id': 1, 'title': 'No date', 'due_date': None, 'priority_order': 1},
+            {'id': 2, 'title': 'Late', 'due_date': '2020-01-01', 'priority_order': 2, 'status_name': 'To do',
+             'assignee_name': 'Ann'},
+            {'id': 3, 'title': 'Later', 'due_date': '2999-01-01', 'priority_order': None},
+        ] + [{'id': 100 + i, 'title': f'Filler {i}', 'due_date': '2999-06-01', 'priority_order': 3} for i in range(20)]
+        response, fake = self.tasks({'chapters/7/': (200, {'id': 7, 'name': 'Website', 'project_name': 'Shop'}),
+                                     'tasks/': (200, {'count': 23, 'results': rows})})
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body['place'], {'kind': 'chapter', 'id': 7, 'label': 'Shop / Website'})
+        self.assertEqual((body['count'], len(body['tasks']), body['app_url']), (23, 20, 'https://jpm.example/'))
+        self.assertEqual([t['title'] for t in body['tasks'][:2]], ['Late', 'Later'])
+        self.assertNotIn('No date', [t['title'] for t in body['tasks']])          # no date: last, past the 20
+        self.assertEqual(body['tasks'][0], {'id': 2, 'title': 'Late', 'status': 'To do', 'priority': '',
+                                            'assignee': 'Ann', 'due_date': '2020-01-01', 'late': True})
+        self.assertEqual(fake.calls[1][1], {'chapter': 7, 'done': 'false', 'archived': 'false', 'limit': 200})
+        self.assertTrue(all(headers['Authorization'] == 'Bearer the-users-token' for _, _, headers in fake.calls))
+        self.assertEqual(Project.objects.get(slug='rental-shop').jpm_label, 'Shop / Website')   # follows jpm
+
+    def test_jpm_refusing_or_unreachable_is_never_a_401(self):
+        self.link(jpm_kind='project', jpm_id=3, jpm_label='Shop')
+        self.assertEqual(self.tasks({'projects/3/': (401, {})})[0].status_code, 403)
+        self.assertEqual(self.tasks({})[0].status_code, 404)                        # the place is gone
+        with mock.patch('catalog.jpm.requests.get', side_effect=requests.ConnectionError):
+            self.assertEqual(self.api.get('/api/projects/rental-shop/jpm-tasks/').status_code, 502)
+
+    def test_the_places_to_pick_from(self):
+        fake = FakeJpm({
+            'projects/': (200, {'count': 2, 'results': [{'id': 3, 'name': 'Shop'}, {'id': 4, 'name': 'Old', 'archived': True}]}),
+            'chapters/': (200, {'results': [{'id': 7, 'name': 'Website', 'project_name': 'Shop'}]}),
+            'task-lists/': (200, {'results': [{'id': 9, 'name': 'Bugs', 'effective_project_name': 'Shop',
+                                               'chapter_name': 'Website'}]}),
+        })
+        with mock.patch('catalog.jpm.requests.get', fake):
+            places = self.api.get('/api/jpm/places/').json()
+        self.assertEqual(places, [{'kind': 'project', 'id': 3, 'label': 'Shop'},
+                                  {'kind': 'chapter', 'id': 7, 'label': 'Shop / Website'},
+                                  {'kind': 'task_list', 'id': 9, 'label': 'Shop / Website / Bugs'}])
+
+    @override_settings(JPM_API_URL='')
+    def test_nothing_without_jpm_api_url(self):
+        self.link(jpm_kind='project', jpm_id=3, jpm_label='Shop')
+        self.assertEqual(self.api.get('/api/projects/rental-shop/jpm-tasks/').status_code, 404)
+        self.assertEqual(self.api.get('/api/jpm/places/').status_code, 404)

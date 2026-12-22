@@ -170,6 +170,16 @@ MCP_INTROSPECTION_ENDPOINT = os.environ.get('MCP_INTROSPECTION_ENDPOINT', '')
 GITHUB_OWNER = os.environ.get('GITHUB_OWNER', '')
 GITHUB_TOKEN = os.environ.get('GITHUB_TOKEN', '')
 
+# jpm (optional): a project can be linked to a place in a jpm instance (a project, chapter or task
+# list), and its page lists that place's open tasks. JPM_API_URL is jpm's API (…/api/): the login
+# asks for tokens bound to it too (RFC 8707 `resource`), so they carry the user's jpm roles, and
+# the backend forwards the user's own token there (catalog/jpm.py). JPM_APP_URL is jpm's
+# interface, for links. Unset: no jpm box, and the login asks for nothing more.
+JPM_API_URL = os.environ.get('JPM_API_URL', '').strip().rstrip('/')
+JPM_API_URL = JPM_API_URL + '/' if JPM_API_URL else ''
+JPM_APP_URL = os.environ.get('JPM_APP_URL', '').strip().rstrip('/')
+JPM_APP_URL = JPM_APP_URL + '/' if JPM_APP_URL else ''
+
 # Live status (the worker): how often every public URL is checked.
 HEALTH_CHECK_MINUTES = float(os.environ.get('HEALTH_CHECK_MINUTES') or 15)
 # The host's local scan (deploy/scan_local.py, from the crontab): its snapshot, and the

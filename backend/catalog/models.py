@@ -137,8 +137,26 @@ class Project(models.Model):
     notes_markdown = models.BooleanField(default=True)
     technologies = models.ManyToManyField(Technology, blank=True, related_name='projects')
 
+    class JpmKind(models.TextChoices):
+        PROJECT = 'project', 'Project'
+        CHAPTER = 'chapter', 'Chapter'
+        TASK_LIST = 'task_list', 'Task list'
+
+    # A place in jpm (settings.JPM_API_URL) whose open tasks the project's page lists. The label
+    # is its path when linked ("Project / Chapter"), for the connector and when jpm can't be
+    # reached; the page shows jpm's own names.
+    jpm_kind = models.CharField(max_length=10, choices=JpmKind.choices, blank=True)
+    jpm_id = models.PositiveIntegerField(null=True, blank=True)
+    jpm_label = models.CharField(max_length=255, blank=True)
+
     class Meta:
         ordering = ['name']
+        constraints = [
+            models.CheckConstraint(
+                condition=(models.Q(jpm_kind='') & models.Q(jpm_id__isnull=True))
+                | (~models.Q(jpm_kind='') & models.Q(jpm_id__isnull=False)),
+                name='project_jpm_kind_and_id_together'),
+        ]
 
     def __str__(self):
         return self.name

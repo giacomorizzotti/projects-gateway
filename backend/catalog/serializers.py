@@ -260,7 +260,8 @@ class ProjectSerializer(AutoSlugMixin, serializers.ModelSerializer):
         model = Project
         fields = ['id', 'slug', 'name', 'group', 'group_label', 'status', 'status_label', 'client',
                   'client_name', 'description', 'notes', 'notes_markdown', 'technologies', 'technology_names',
-                  'environments', 'repositories', 'repository_ids', 'service_ids']
+                  'environments', 'repositories', 'repository_ids', 'service_ids',
+                  'jpm_kind', 'jpm_id', 'jpm_label']
 
     def get_group_label(self, obj):
         # Read once per request: the dashboard lists every project.
@@ -273,6 +274,19 @@ class ProjectSerializer(AutoSlugMixin, serializers.ModelSerializer):
         if not ProjectGroup.objects.filter(slug=value).exists():
             raise serializers.ValidationError('No such group: add it on the Settings page first.')
         return value
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)          # AutoSlugMixin's slug
+        # The jpm link: a kind and an id together, or neither; unlinking clears the label too.
+        if {'jpm_kind', 'jpm_id'} & attrs.keys():
+            kind = attrs.get('jpm_kind', getattr(self.instance, 'jpm_kind', ''))
+            if not kind:
+                attrs.update(jpm_kind='', jpm_id=None, jpm_label='')
+            elif attrs.get('jpm_id', getattr(self.instance, 'jpm_id', None)) is None:
+                raise serializers.ValidationError({'jpm_id': 'Pick the place in jpm.'})
+        if 'jpm_label' in attrs:
+            attrs['jpm_label'] = attrs['jpm_label'].strip()
+        return attrs
 
 
 class DependencySerializer(serializers.ModelSerializer):

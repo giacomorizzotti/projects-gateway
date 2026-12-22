@@ -255,6 +255,11 @@ class ReadTests(DemoCatalog):
         self.assertEqual(found('develop'), ['rental-shop'])
         self.refused('search', {'query': 'x'}, 'at least 2')
 
+    def test_get_project_names_its_place_in_jpm(self):
+        self.assertNotIn('jpm', self.ok('get_project', {'project': 'Rental shop'}))
+        Project.objects.filter(slug='rental-shop').update(jpm_kind='chapter', jpm_id=7, jpm_label='Shop / Website')
+        self.assertEqual(self.ok('get_project', {'project': 'Rental shop'})['jpm'], 'chapter "Shop / Website"')
+
     def test_get_project_has_live_status_and_what_needs_attention(self):
         env = Environment.objects.get(project__slug='rental-shop', name='PROD')
         now = timezone.now()

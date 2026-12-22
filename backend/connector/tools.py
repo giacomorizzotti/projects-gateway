@@ -218,8 +218,8 @@ def get_project(project: ProjectName) -> dict[str, Any]:
     includes it (via, version, reference), what depends on it, services, links, domains, its
     docs and those of the platforms it runs on (get_project_doc reads one), its backup jobs (what, when, where to, whether approved,
     the last run), what needs attention,
-    its latest changes, and the titles of the coding standards for it (get_standards has their
-    text)."""
+    its latest changes, the titles of the coding standards for it (get_standards has their
+    text), and the place in jpm it's linked to, by its path (the JPM connector reads its tasks)."""
     p = names.project(project)
     p = (Project.objects.select_related('client')
          .prefetch_related('technologies', 'repositories', 'services', 'links', 'domains',
@@ -253,6 +253,8 @@ def get_project(project: ProjectName) -> dict[str, Any]:
         'description': p.description,
         'notes': p.notes,
         'notes_format': 'markdown' if p.notes_markdown else 'plain',
+        # The place in jpm it's linked to, by its path: the JPM connector's tools read its tasks.
+        'jpm': f'{p.get_jpm_kind_display().lower()} "{p.jpm_label}"' if p.jpm_kind else None,
         'technologies': sorted(t.name for t in p.technologies.all()),
         'environments': [_compact({
             'name': e.name, 'kind': e.kind, 'planned': e.planned, 'urls': e.urls,

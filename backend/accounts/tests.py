@@ -202,6 +202,7 @@ class AuthConfigTests(TestCase):
     def config(self, **headers):
         return self.client.get('/api/auth/config/', **headers)
 
+    @override_settings(JPM_API_URL='')
     def test_gives_the_endpoints_and_the_public_client(self):
         resp = self.config()
         self.assertEqual(resp.status_code, 200)
@@ -212,7 +213,14 @@ class AuthConfigTests(TestCase):
             'revocation_endpoint': '',
             'client_id': 'gateway-client',
             'scope': 'openid profile email',
+            'resource': None,
+            'jpm': False,
         })
+
+    @override_settings(JPM_API_URL='https://jpm.example/api/')
+    def test_asks_for_jpms_api_too_when_set(self):
+        body = self.config().json()
+        self.assertEqual((body['resource'], body['jpm']), ('https://jpm.example/api/', True))
 
     def test_gives_the_revocation_endpoint_when_listed(self):
         self.provider.doc['revocation_endpoint'] = f'{ISSUER}/revoke'

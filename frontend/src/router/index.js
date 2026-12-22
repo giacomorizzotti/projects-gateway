@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '@/mini/stores/auth'
 
+import { OAUTH_RESOURCE } from '@/config/auth'
 import LoginView from '@/mini/views/LoginView.vue'
 import Callback from '@/views/Callback.vue'
 import Dashboard from '@/views/Dashboard.vue'
@@ -42,7 +43,7 @@ const router = createRouter({
     // (@page, white paper) aren't on the page until a quotation is printed.
     { path: '/quotes/:number(Q-\\d{4}-\\d+)/print', name: 'quote-print', component: () => import('@/views/QuotePrint.vue'), props: true, meta: { bare: true } },
     { path: '/settings', name: 'settings', component: Settings },
-    { path: '/login', name: 'login', component: LoginView, props: { redirectRouteName: 'dashboard' }, meta: { public: true } },
+    { path: '/login', name: 'login', component: LoginView, props: () => ({ redirectRouteName: 'dashboard', resource: OAUTH_RESOURCE }), meta: { public: true } },
     { path: '/callback', name: 'callback', component: Callback, meta: { public: true } },
     { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFound },
   ],

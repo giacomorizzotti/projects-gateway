@@ -12,6 +12,10 @@ export let OAUTH_USERINFO_ENDPOINT = ''
 export let OAUTH_CLIENT_ID = ''
 export const OAUTH_CLIENT_SECRET = ''
 export let OAUTH_SCOPE = 'openid profile email'
+// jpm's API, when the gateway is set up with one: the login asks for tokens bound to it too
+// (RFC 8707), so the backend can read a project's tasks there as the user (catalog/jpm.py).
+export let OAUTH_RESOURCE = null
+export let JPM_ENABLED = false
 
 export async function loadAuthConfig() {
   const response = await fetch('/api/auth/config/', { headers: { Accept: 'application/json' } })
@@ -23,4 +27,6 @@ export async function loadAuthConfig() {
   OAUTH_USERINFO_ENDPOINT = config.userinfo_endpoint
   OAUTH_CLIENT_ID = config.client_id
   OAUTH_SCOPE = config.scope || OAUTH_SCOPE
+  OAUTH_RESOURCE = config.resource || null
+  JPM_ENABLED = !!config.jpm
 }

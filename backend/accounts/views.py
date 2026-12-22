@@ -41,4 +41,7 @@ def auth_config(request):
         **endpoints,
         'client_id': settings.OIDC_CLIENT_ID,
         'scope': oidc.SCOPE,
+        # jpm's API, when set: the login asks for tokens bound to it too (catalog/jpm.py).
+        'resource': settings.JPM_API_URL or None,
+        'jpm': bool(settings.JPM_API_URL),
     })

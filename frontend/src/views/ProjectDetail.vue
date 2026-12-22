@@ -15,6 +15,8 @@ import EnvironmentForm from '@/components/forms/EnvironmentForm.vue'
 import DependencyForm from '@/components/forms/DependencyForm.vue'
 import LinkForm from '@/components/forms/LinkForm.vue'
 import DocsBox from '@/components/DocsBox.vue'
+import JpmBox from '@/components/JpmBox.vue'
+import { JPM_ENABLED } from '@/config/auth'
 import { api } from '@/api'
 import { useCatalogStore } from '@/stores/catalog'
 import { dependencyHow, dependencyUpdate, envClass, formatDate, statusBoxClass, envBorderColor } from '@/utils/format'
@@ -235,6 +237,10 @@ function onChildSaved() {
                 <EditButton :label="`Edit link ${l.label}`" @click="open('link', l)"/>
               </span>
             </p>
+          </Box>
+
+          <Box :size="100" v-if="JPM_ENABLED">
+            <JpmBox :project="project" @changed="fetchProject()"/>
           </Box>
 
           <Box :size="50">

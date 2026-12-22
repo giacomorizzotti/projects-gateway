@@ -1,11 +1,12 @@
 import django_filters
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Count, Prefetch
 from rest_framework import status, viewsets
 from rest_framework.decorators import action, api_view
 from rest_framework.response import Response
 
-from . import github
+from . import github, jpm
 from . import serializers as s
 from .models import (CatalogChange, Client, Dependency, Environment, Link, Platform, PlatformKind, Project,
                      ProjectGroup, Repository, RepositoryHosting, Service, Technology, TechnologyCategory)
@@ -44,6 +45,24 @@ class ProjectViewSet(viewsets.ModelViewSet):
 
     def get_serializer_class(self):
         return s.ProjectDetailSerializer if self.action == 'retrieve' else s.ProjectSerializer
+
+    @action(detail=True, methods=['get'], url_path='jpm-tasks')
+    def jpm_tasks(self, request, slug=None):
+        """The open tasks of the place in jpm this project is linked to, as the signed-in user sees
+        them there (catalog/jpm.py). The stored label follows jpm's names, for the connector."""
+        project = self.get_object()
+        if not settings.JPM_API_URL:
+            return Response({'detail': 'jpm isn’t set up here.'}, status=status.HTTP_404_NOT_FOUND)
+        if not project.jpm_kind:
+            return Response({'detail': 'Not linked to jpm.'}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            place = jpm.place(request, project.jpm_kind, project.jpm_id)
+            tasks = jpm.open_tasks(request, project.jpm_kind, project.jpm_id)
+        except jpm.JpmError as e:
+            return Response({'detail': e.message}, status=e.status)
+        if place['label'] != project.jpm_label:
+            Project.objects.filter(pk=project.pk).update(jpm_label=place['label'])
+        return Response({'place': place, **tasks, 'app_url': settings.JPM_APP_URL})
 
 
 class PlatformViewSet(viewsets.ModelViewSet):
@@ -201,6 +220,18 @@ def choices(request):
 
 
 CHANGES_DEFAULT, CHANGES_MAX = 100, 500
+
+
+@api_view(['GET'])
+def jpm_places(request):
+    """The places in jpm a project can be linked to, for the picker: every project, chapter and
+    task list the signed-in user can see there."""
+    if not settings.JPM_API_URL:
+        return Response({'detail': 'jpm isn’t set up here.'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        return Response(jpm.places(request))
+    except jpm.JpmError as e:
+        return Response({'detail': e.message}, status=e.status)
 
 
 @api_view(['GET'])
