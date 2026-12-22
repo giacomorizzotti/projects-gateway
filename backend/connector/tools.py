@@ -50,6 +50,7 @@ RECENT_CHANGES = 5
 current_user = contextvars.ContextVar('connector_user', default=None)
 
 ProjectStatus = Literal[tuple(Project.Status.values)]
+RepositoryStatus = Literal[tuple(Repository.Status.values)]
 EnvironmentKind = Literal[tuple(Environment.Kind.values)]
 DependencyKind = Literal[tuple(Dependency.Kind.values)]
 DependencyVia = Literal[tuple(Dependency.Via.values) + ('',)]
@@ -96,6 +97,7 @@ def get_catalog() -> dict[str, Any]:
         'dependency_vias': dict(Dependency.Via.choices),
         'platforms': [_platform_line(p, kinds) for p in Platform.objects.prefetch_related('docs')],
         'repository_hostings': [f'{h.name} ({h.slug})' for h in RepositoryHosting.objects.all()],
+        'repository_statuses': Repository.Status.values,
         'clients': [c.name for c in Client.objects.all()],
         'technologies': dict(sorted(technologies.items())),
         'services': [f'{s.name} ({s.slug})' + (f': {s.kind}' if s.kind else '') for s in Service.objects.all()],
@@ -265,9 +267,9 @@ def get_project(project: ProjectName) -> dict[str, Any]:
             'live': live.get(e.pk),
         }) for e in p.environments.all()],
         'repositories': [_compact({
-            'name': r.name, 'slug': r.slug, 'hosting': hostings.get(r.hosting, r.hosting), 'remote': r.remote_url,
-            'local_path': r.local_path, 'github': r.github_url, 'private': r.private,
-            'archived': r.archived or None, 'notes': r.notes,
+            'name': r.name, 'slug': r.slug, 'status': r.status, 'hosting': hostings.get(r.hosting, r.hosting),
+            'remote': r.remote_url, 'local_path': r.local_path, 'github': r.github_url, 'private': r.private,
+            'notes': r.notes,
         }) for r in p.repositories.all()],
         'depends_on': [_compact({
             'project': f'{d.depends_on.name} ({d.depends_on.slug})', 'kind': d.kind, 'via': d.via,
@@ -435,8 +437,8 @@ def dependency_snapshot(d):
 def repository_snapshot(r):
     r = Repository.objects.get(pk=r.pk)
     hosting = RepositoryHosting.objects.filter(slug=r.hosting).first()
-    return {'name': r.name, 'hosting': hosting.name if hosting else r.hosting, 'remote': r.remote_url,
-            'local_path': r.local_path, 'private': r.private, 'notes': r.notes}
+    return {'name': r.name, 'status': r.status, 'hosting': hosting.name if hosting else r.hosting,
+            'remote': r.remote_url, 'local_path': r.local_path, 'private': r.private, 'notes': r.notes}
 
 
 def doc_snapshot(d):
@@ -599,6 +601,9 @@ def update_repository(
         'One of the project’s repositories: its name or slug, or its remote or local path '
         '(get_project lists them).'))],
     rename: Annotated[str | None, Field(description='A new name for it.', max_length=_max(Repository, 'name'))] = None,
+    status: Annotated[RepositoryStatus | None, Field(description=(
+        'Discontinued and archived ones are off the Repositories page unless asked for, and never need '
+        'attention. The GitHub sync sets archived, or back to active, when GitHub’s archive flag changes.'))] = None,
     hosting: Annotated[str | None, Field(description=(
         'Where it’s hosted: a repository hosting’s slug or name (get_catalog lists them).'))] = None,
     remote: Annotated[str | None, Field(description='Its git remote URL; "" for none.',
@@ -610,8 +615,8 @@ def update_repository(
     private: bool | None = None,
     notes: Annotated[str | None, Field(description='Replaces its notes.')] = None,
 ) -> dict[str, Any]:
-    """Change one of a project's repositories: its name, hosting, remote, local path, privacy
-    or notes. A repository shared by several projects changes for all of them (the answer
+    """Change one of a project's repositories: its name, status, hosting, remote, local path,
+    privacy or notes. A repository shared by several projects changes for all of them (the answer
     lists the others). For a GitHub repository the sync sets hosting and privacy, so those
     can't be changed here. Only what's passed changes; "" empties a text field."""
     p = names.project(project)
@@ -621,6 +626,8 @@ def update_repository(
         payload = {}
         if rename is not None:
             payload['name'] = rename.strip()
+        if status is not None:
+            payload['status'] = status
         if hosting is not None:
             payload['hosting'] = names.hosting(hosting)
         if private is not None:

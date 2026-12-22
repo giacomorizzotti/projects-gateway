@@ -19,7 +19,7 @@ const props = defineProps({
 const emit = defineEmits(['close', 'saved'])
 
 const catalog = useCatalogStore()
-const form = useForm(['name', 'slug', 'hosting', 'remote_url', 'local_path', 'private', 'projects', 'notes'])
+const form = useForm(['name', 'slug', 'status', 'hosting', 'remote_url', 'local_path', 'private', 'projects', 'notes'])
 const data = reactive({})
 
 // A new repository is on GitHub, while that hosting exists (Settings page); otherwise the first.
@@ -35,6 +35,7 @@ watch(() => props.visible, (visible) => {
   Object.assign(data, {
     name: r?.name ?? '',
     slug: r?.slug ?? '',
+    status: r?.status ?? 'active',
     hosting: r?.hosting ?? defaultHosting(),
     remote_url: r?.remote_url ?? '',
     local_path: r?.local_path ?? '',
@@ -87,6 +88,14 @@ const deleteMessage = computed(() => (props.repository
         <Field label="Hosting" id="rf-hosting" :error="form.errors.value.hosting">
           <select id="rf-hosting" v-model="data.hosting" class="w-100">
             <option v-for="h in catalog.choices?.repository_hostings" :key="h.value" :value="h.value">{{ h.label }}</option>
+          </select>
+        </Field>
+      </Box>
+      <Box :size="33" class="py-0">
+        <Field label="Status" id="rf-status" :error="form.errors.value.status"
+               help="Archived and discontinued ones are hidden unless asked for.">
+          <select id="rf-status" v-model="data.status" class="w-100">
+            <option v-for="s in catalog.choices?.repository_statuses" :key="s.value" :value="s.value">{{ s.label }}</option>
           </select>
         </Field>
       </Box>

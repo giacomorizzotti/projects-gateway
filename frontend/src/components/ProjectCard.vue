@@ -60,7 +60,7 @@ const detailsLabel = computed(() =>
         <a v-if="r.github_url" :href="r.github_url" target="_blank" rel="noopener noreferrer" class="repository-text">{{ r.name }}</a>
         <RouterLink v-else :to="{ name: 'repositories' }" class="repository-text">{{ r.name }}</RouterLink>
         <span v-if="r.language" class="XS muted-text">&nbsp;&nbsp;·&nbsp;&nbsp;{{ r.language }}</span>
-        <span v-if="r.archived" class="XS muted-text">&nbsp;&nbsp;·&nbsp;&nbsp;archived</span>
+        <span v-if="r.status !== 'active'" class="XS muted-text">&nbsp;&nbsp;·&nbsp;&nbsp;{{ r.status }}</span>
       </p>
       <p v-if="services.length" class="mt-0 mb-1 lh-15">
         <Cloud width="0.9em" height="0.9em" aria-hidden="true" style="vertical-align: -0.1em" class="me-05 service-text"/>

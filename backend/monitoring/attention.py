@@ -112,8 +112,10 @@ def items(now=None):
             page='repositories')
     if profile and profile.last_error:
         add('github:sync', 'github', 'warning', 'The last GitHub sync failed', profile.last_error, page='repositories')
-    unlinked = Repository.objects.filter(github_id__isnull=False, archived=False, projects__isnull=True).count()
-    missing = Repository.objects.filter(github_missing=True).count()
+    # Discontinued and archived repos never need attention.
+    active = Repository.objects.filter(status=Repository.Status.ACTIVE)
+    unlinked = active.filter(github_id__isnull=False, projects__isnull=True).count()
+    missing = active.filter(github_missing=True).count()
     if unlinked or missing:
         parts = ([f'{unlinked} with no project'] if unlinked else []) + ([f'{missing} not found on GitHub'] if missing else [])
         add('github:repos', 'github', 'info', 'Repositories to sort out', ', '.join(parts), page='repositories')

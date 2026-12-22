@@ -58,9 +58,11 @@ export function formatDateTime(iso) {
   })
 }
 
-// A GitHub repo the sync found that no project uses (archived ones don't count).
-export const needsProject = r => !!r.github_id && !r.archived && !r.projects.length
-export const needsAttention = r => needsProject(r) || r.github_missing
+// Discontinued and archived repos never need attention.
+export const isRetired = r => r.status !== 'active'
+// A GitHub repo the sync found that no project uses.
+export const needsProject = r => !isRetired(r) && !!r.github_id && !r.projects.length
+export const needsAttention = r => !isRetired(r) && (needsProject(r) || r.github_missing)
 
 // "CDN @main", "Git clone / deploy&nbsp;&nbsp;·&nbsp;&nbsp;946fa84 (2026-11-02)", with "PROD: " when it's per environment.
 export function dependencyHow(d, { withEnvironment = true } = {}) {

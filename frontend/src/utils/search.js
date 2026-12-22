@@ -86,7 +86,7 @@ export function buildEntries({ catalog, attention = [], standards = [], backups 
     add({ key: `repository-${r.id}`, kind: 'repository', label: r.name,
           to: only ? { name: 'project', params: { slug: only.slug } } : { name: 'repositories', hash: `#${r.slug}` },
           detail: [r.hosting_label, r.project_details.map(p => p.name).join(', ')].filter(Boolean).join(' · '),
-          badge: r.archived ? 'archived' : '',
+          badge: r.status === 'active' ? '' : r.status,
           fields: [field('name', r.name), field('remote', r.remote_url), field('path', r.local_path),
                    field('description', r.github_description), field('notes', r.notes), field('language', r.language),
                    field('project', r.project_details.map(p => p.name), true)] })

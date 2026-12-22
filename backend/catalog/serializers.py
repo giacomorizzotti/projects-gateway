@@ -58,7 +58,7 @@ class RepositoryBriefSerializer(serializers.ModelSerializer):
     class Meta:
         model = Repository
         fields = ['id', 'slug', 'name', 'hosting', 'remote_url', 'private', 'github_url',
-                  'archived', 'language', 'pushed_at']
+                  'status', 'archived', 'language', 'pushed_at']
 
 
 def _count(obj, name, related):
@@ -390,7 +390,7 @@ class RepositorySerializer(AutoSlugMixin, serializers.ModelSerializer):
 
     class Meta:
         model = Repository
-        fields = ['id', 'slug', 'name', 'hosting', 'hosting_label', 'remote_url', 'local_path',
+        fields = ['id', 'slug', 'name', 'status', 'hosting', 'hosting_label', 'remote_url', 'local_path',
                   'private', 'projects', 'project_details', 'notes', 'github_id', 'github_url',
                   'github_description', 'default_branch', 'language', 'topics', 'archived', 'fork',
                   'pushed_at', 'open_issues', 'synced_at', 'github_missing']

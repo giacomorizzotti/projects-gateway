@@ -160,7 +160,13 @@ def _apply_repos(repos, owner):
         repo.language = gh.get('language') or ''
         repo.topics = gh.get('topics') or []
         repo.private = bool(gh.get('private'))
-        repo.archived = bool(gh.get('archived'))
+        # The status follows GitHub's archive flag when it changes; otherwise it's the user's.
+        archived = bool(gh.get('archived'))
+        if archived and not repo.archived:
+            repo.status = Repository.Status.ARCHIVED
+        elif repo.archived and not archived and repo.status == Repository.Status.ARCHIVED:
+            repo.status = Repository.Status.ACTIVE
+        repo.archived = archived
         repo.fork = bool(gh.get('fork'))
         repo.pushed_at = parse_datetime(gh['pushed_at']) if gh.get('pushed_at') else None
         repo.open_issues = gh.get('open_issues_count')
@@ -203,7 +209,8 @@ def status():
             'public': synced.filter(private=False).count(),
             'private': synced.filter(private=True).count(),
             'archived': synced.filter(archived=True).count(),
-            'unlinked': synced.filter(projects__isnull=True, archived=False).count(),
-            'missing': Repository.objects.filter(github_missing=True).count(),
+            # Discontinued and archived repos never need attention.
+            'unlinked': synced.filter(projects__isnull=True, status=Repository.Status.ACTIVE).count(),
+            'missing': Repository.objects.filter(github_missing=True, status=Repository.Status.ACTIVE).count(),
         },
     }

@@ -60,7 +60,7 @@ repositories:
   - {slug: rental-shop, name: rental-shop, hosting: github, remote_url: 'git@github.com:demo/rental-shop.git', local_path: /home/projects/demo/rental-shop, private: true}
   - {slug: northwind-site, name: northwind-site, hosting: local, local_path: /home/projects/demo/northwind-site, notes: Not on GitHub yet.}
   - {slug: status-board, name: status-board, hosting: github, remote_url: 'git@github.com:demo/status-board.git', local_path: /home/projects/demo/status-board}
-  - {slug: old-blog, name: old-blog, hosting: local, local_path: /home/projects/demo/old-blog}
+  - {slug: old-blog, name: old-blog, status: archived, hosting: local, local_path: /home/projects/demo/old-blog}
   - {slug: uptime-widget, name: uptime-widget, hosting: github, remote_url: 'https://github.com/upstream-dev/uptime-widget.git', local_path: /home/projects/demo/uptime-widget, notes: A clone of an open-source widget.}
 
 projects:

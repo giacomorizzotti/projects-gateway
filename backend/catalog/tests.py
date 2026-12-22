@@ -157,10 +157,19 @@ class ApiTests(TestCase):
         self.assertEqual(repo.notes, 'n')
         self.assertEqual(repo.language, '')
 
+    def test_repository_status(self):
+        self.assertEqual(self.api.get('/api/repositories/rental-shop/').json()['status'], 'active')
+        resp = self.api.patch('/api/repositories/rental-shop/', {'status': 'discontinued'}, format='json')
+        self.assertEqual(resp.json()['status'], 'discontinued')
+        self.assertEqual(self.api.get('/api/projects/rental-shop/').json()['repositories'][0]['status'], 'discontinued')
+        resp = self.api.patch('/api/repositories/rental-shop/', {'status': 'gone'}, format='json')
+        self.assertEqual(resp.status_code, 400)
+
     def test_choices(self):
         data = self.api.get('/api/choices/').json()
         self.assertEqual(data['project_groups'][0], {'value': 'libraries', 'label': 'Libraries', 'hidden': False})
         self.assertEqual(data['project_groups'][-1], {'value': 'archive', 'label': 'Archive', 'hidden': True})
+        self.assertEqual([s['value'] for s in data['repository_statuses']], ['active', 'discontinued', 'archived'])
 
 
 class WriteTests(TestCase):
@@ -561,6 +570,7 @@ class GitHubSyncTests(TestCase):
         self.assertEqual((shop.github_id, shop.language, shop.open_issues), (1, 'Python', 2))
         self.assertTrue(shop.projects.exists())
         self.assertEqual(Repository.objects.get(slug='demo-ui').github_id, 3)   # case-insensitive
+        self.assertEqual(Repository.objects.get(slug='demo-ui').status, 'archived')   # archived on GitHub
         new = Repository.objects.get(github_id=2)
         self.assertEqual((new.slug, new.remote_url, new.private), ('brand-new', 'git@github.com:demo/brand-new.git', False))
         self.assertFalse(Repository.objects.filter(name='not-mine').exists())
@@ -582,6 +592,27 @@ class GitHubSyncTests(TestCase):
             self.assertEqual(self.sync().json()['result']['created'], 0)
         self.assertEqual(Repository.objects.get(github_id=1).slug, 'rental-shop')
         self.assertFalse(Repository.objects.get(slug='demo-ui').github_missing)
+
+    def test_the_status_follows_githubs_archive_flag_when_it_changes(self):
+        with self.fake_github([[gh_repo(1, 'rental-shop', archived=True), gh_repo(3, 'demo-ui')]]):
+            self.sync()
+        self.assertEqual(Repository.objects.get(slug='rental-shop').status, 'archived')
+        Repository.objects.filter(slug='demo-ui').update(status='discontinued')
+        with self.fake_github([[gh_repo(1, 'rental-shop'), gh_repo(3, 'demo-ui')]]):
+            self.sync()
+        self.assertEqual(Repository.objects.get(slug='rental-shop').status, 'active')   # unarchived on GitHub
+        self.assertEqual(Repository.objects.get(slug='demo-ui').status, 'discontinued')   # the user's
+
+    def test_discontinued_and_archived_repos_never_need_attention(self):
+        from monitoring import attention
+        with self.fake_github([[gh_repo(1, 'rental-shop'), gh_repo(3, 'demo-ui'), gh_repo(2, 'brand-new')]]):
+            self.sync()
+        repos_item = lambda: [i['detail'] for i in attention.items() if i['key'] == 'github:repos']
+        self.assertEqual(repos_item(), ['1 with no project, 1 not found on GitHub'])
+        Repository.objects.filter(slug__in=['brand-new', 'status-board']).update(status='discontinued')
+        self.assertEqual(repos_item(), [])
+        counts = self.api.get('/api/github/').json()['counts']
+        self.assertEqual((counts['unlinked'], counts['missing']), (0, 0))
 
     def test_the_github_hosting_is_found_renamed_and_made_again_if_deleted(self):
         RepositoryHosting.objects.filter(slug='github').update(name='GitHub (demo)')

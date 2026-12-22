@@ -222,8 +222,16 @@ class RepositoryHosting(models.Model):
 
 
 class Repository(models.Model):
+    class Status(models.TextChoices):
+        ACTIVE = 'active', 'Active'
+        DISCONTINUED = 'discontinued', 'Discontinued'
+        ARCHIVED = 'archived', 'Archived'
+
     name = models.CharField(max_length=120)
     slug = models.SlugField(max_length=120, unique=True)
+    # Discontinued and archived ones are off the Repositories page unless asked for, and never
+    # need attention. The GitHub sync follows GitHub's archive flag when it changes.
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.ACTIVE)
     # A RepositoryHosting's slug.
     hosting = models.CharField(max_length=60, default=RepositoryHosting.LOCAL)
     remote_url = models.CharField(max_length=255, blank=True)

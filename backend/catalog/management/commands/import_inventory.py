@@ -25,7 +25,7 @@ from standards.models import Standard
 
 PLATFORM_FIELDS = ['name', 'kind', 'provider', 'location', 'public_ips', 'dynamic_dns', 'hostnames',
                    'os', 'notes', 'cleanup_notes']
-REPOSITORY_FIELDS = ['name', 'hosting', 'remote_url', 'local_path', 'private', 'notes']
+REPOSITORY_FIELDS = ['name', 'status', 'hosting', 'remote_url', 'local_path', 'private', 'notes']
 PROJECT_FIELDS = ['name', 'group', 'status', 'description', 'notes']
 ENVIRONMENT_FIELDS = ['name', 'kind', 'urls', 'runtime', 'path', 'branch', 'deploy', 'notes']
 

@@ -91,7 +91,7 @@ class RepositoryViewSet(viewsets.ModelViewSet):
     lookup_field = 'slug'
     queryset = Repository.objects.prefetch_related('projects')
     serializer_class = s.RepositorySerializer
-    filterset_fields = ['hosting', 'private', 'archived']
+    filterset_fields = ['hosting', 'private', 'status', 'archived']
     search_fields = ['name', 'remote_url', 'local_path']
 
 
@@ -213,6 +213,7 @@ def choices(request):
         'platform_kinds': [{'value': k.slug, 'label': k.name} for k in PlatformKind.objects.all()],
         'environment_kinds': opts(Environment.Kind),
         'repository_hostings': [{'value': h.slug, 'label': h.name} for h in RepositoryHosting.objects.all()],
+        'repository_statuses': opts(Repository.Status),
         'technology_categories': [{'value': c.slug, 'label': c.name} for c in TechnologyCategory.objects.all()],
         'dependency_kinds': opts(Dependency.Kind),
         'dependency_vias': opts(Dependency.Via),

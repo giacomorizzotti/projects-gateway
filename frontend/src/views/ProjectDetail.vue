@@ -186,7 +186,7 @@ function onChildSaved() {
                   <Repository width="0.9em" height="0.9em" aria-hidden="true" style="vertical-align: -0.1em" class="me-05"/>{{ repo.name }}
                 </RouterLink>
                 <span class="flag repository-bg white-text XS ms-05">{{ repo.hosting }}</span>
-                <span v-if="repo.archived" class="flag light-grey-bg border-0 p-05 ms-05">archived</span>
+                <span v-if="repo.status !== 'active'" class="flag light-grey-bg border-0 p-05 ms-05">{{ repo.status }}</span>
                 <div class="S">
                   <a v-if="repo.github_url" :href="repo.github_url" target="_blank" rel="noopener noreferrer" class="repository-text">{{ repo.github_url }}</a>
                   <code v-else-if="repo.remote_url">{{ repo.remote_url }}</code>

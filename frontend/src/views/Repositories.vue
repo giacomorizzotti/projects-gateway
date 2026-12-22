@@ -15,7 +15,7 @@ import RepositoryForm from '@/components/forms/RepositoryForm.vue'
 import { usePersistedRef } from '@/mini/composables/usePersistedRef'
 import { useCatalogStore } from '@/stores/catalog'
 import CatalogCounts from '@/components/CatalogCounts.vue'
-import { formatDate, needsAttention, needsProject } from '@/utils/format'
+import { formatDate, isRetired, needsAttention, needsProject } from '@/utils/format'
 
 const catalog = useCatalogStore()
 onMounted(() => catalog.load())
@@ -23,6 +23,7 @@ onMounted(() => catalog.load())
 const search = usePersistedRef('gateway.repos.search', '')
 const hosting = usePersistedRef('gateway.repos.hosting', '')
 const attentionOnly = usePersistedRef('gateway.repos.attentionOnly', false)
+const showRetired = usePersistedRef('gateway.repos.showRetired', false)
 
 // Everything a search can match: the repo, where it lives, and the projects using it.
 function haystack(r) {
@@ -33,11 +34,14 @@ function haystack(r) {
   ].filter(Boolean).join(' ').toLowerCase()
 }
 
+// Discontinued and archived ones only when asked for, and then last.
 const repos = computed(() => {
   const terms = search.value.toLowerCase().split(/\s+/).filter(Boolean)
   return catalog.repositories.filter(r =>
-    (!hosting.value || r.hosting === hosting.value) && (!attentionOnly.value || needsAttention(r))
+    (showRetired.value || !isRetired(r))
+    && (!hosting.value || r.hosting === hosting.value) && (!attentionOnly.value || needsAttention(r))
     && (!terms.length || terms.every(t => haystack(r).includes(t))))
+    .sort((a, b) => isRetired(a) - isRetired(b))
 })
 
 function clearFilters() {
@@ -57,7 +61,10 @@ const hostings = computed(() => catalog.choices?.repository_hostings || [])
 const route = useRoute()
 watch([() => route.hash, () => catalog.repositories.length], () => {
   const slug = decodeURIComponent(route.hash.slice(1))
-  if (slug && catalog.repositories.some(r => r.slug === slug) && !repos.value.some(r => r.slug === slug)) clearFilters()
+  const repo = slug && catalog.repositories.find(r => r.slug === slug)
+  if (!repo || repos.value.includes(repo)) return
+  clearFilters()
+  if (isRetired(repo)) showRetired.value = true
 }, { immediate: true })
 useScrollToHash(slug => `repository-${slug}`, () => !!catalog.choices)
 
@@ -92,8 +99,9 @@ const editing = ref(null)
           <option v-for="h in hostings" :key="h.value" :value="h.value">{{ h.label }}</option>
         </select>
       </Box>
-      <Box :size="33" class="flex align-items-center">
+      <Box :size="33" class="flex flex-wrap align-items-center">
         <label class="S chip"><input type="checkbox" v-model="attentionOnly"> Only the ones that need attention</label>
+        <label class="S chip"><input type="checkbox" v-model="showRetired"> Show archived and discontinued</label>
         <span class="S muted-text ms-1">{{ repos.length }} of {{ catalog.repositories.length }}</span>
       </Box>
     </Boxes>
@@ -118,7 +126,7 @@ const editing = ref(null)
               <p class="mt-0 mb-1 flex flex-wrap g-0 XS">
                 <span class="repository-box border-0 p-05 white-text me-05 mb-05">{{ r.hosting_label }}</span>
                 <span v-if="!r.private" class="dark-grey-box border info-border p-05 me-05 mb-05">public</span>
-                <span v-if="r.archived" class="grey-box border light-grey-border p-05 me-05 mb-05">archived</span>
+                <span v-if="isRetired(r)" class="grey-box border light-grey-border p-05 me-05 mb-05">{{ r.status }}</span>
                 <span v-if="r.fork" class="dark-grey-box border info-border p-05 me-05 mb-05">fork</span>
                 <span v-if="needsProject(r)" class="dark-grey-box border warning-border p-05 me-05 mb-05">no project</span>
                 <span v-if="r.github_missing" class="flag danger-bg border-0 p-05 me-05 mb-05">not found on GitHub</span>

@@ -346,6 +346,10 @@ class WriteTests(DemoCatalog):
         data = self.ok('update_repository', {'project': 'old-blog', 'repository': 'old-blog', 'notes': 'Moved.'})
         self.assertEqual(data['also_in'], ['Northwind Bakery website'])
 
+        data = self.ok('update_repository', {'project': 'old-blog', 'repository': 'old-blog', 'status': 'discontinued'})
+        self.assertEqual(data['changed'], [{'field': 'status', 'before': 'archived', 'after': 'discontinued'}])
+        self.assertEqual(self.ok('get_project', {'project': 'old-blog'})['repositories'][0]['status'], 'discontinued')
+
     def test_update_repository_refusals(self):
         self.refused('update_repository', {'project': 'old-blog', 'repository': 'rental-shop', 'notes': 'x'},
                      'No repository of Old blog is named "rental-shop"')
