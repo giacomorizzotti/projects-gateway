@@ -37,9 +37,9 @@ The gateway health-checks every URL and shows what needs attention.
 
 Keep it true. After you change how a project runs or is built (an environment or URL added or \
 moved, a new path or deploy method, a repository, a technology, how it includes another \
-project), call get_project for it and update the gateway with update_project, \
-update_repository, set_environment or set_dependency. To tell which project a folder or site \
-is, search with its path or URL.
+project, where a domain is renewed or its DNS edited), call get_project for it and update the \
+gateway with update_project, update_repository, set_environment, set_dependency or set_domain. \
+To tell which project a folder or site is, search with its path or URL.
 
 Everything is named by slug or name, never by id: get_catalog lists the groups, platforms, \
 clients, technologies, services and projects. A name that matches more than one thing is \
@@ -85,6 +85,7 @@ TOOLS = [
     (tools.update_repository, 'Update repository', UPDATE),
     (tools.set_environment, 'Set environment', UPDATE),
     (tools.set_dependency, 'Set dependency', UPDATE),
+    (tools.set_domain, 'Set domain', UPDATE),
     (tools.set_backup_job, 'Propose or change a backup job', UPDATE),
     (tools.set_project_doc, 'Set project doc', UPDATE),
 ]

@@ -21,6 +21,7 @@ from accounts import oidc
 from accounts.models import Identity
 from backups.models import BackupAgent, BackupJob, BackupTarget
 from catalog.models import CatalogChange, Dependency, Environment, Platform, Project, Repository, Technology
+from domains.models import Domain
 from monitoring.models import UrlCheck
 from . import names
 from .auth import IntrospectionVerifier
@@ -216,7 +217,7 @@ class ToolListTests(DemoCatalog):
             async with Client(self.server) as client:
                 return (await client.list_tools()).tools
         tools = async_to_sync(run)()
-        self.assertEqual(len(tools), 12)
+        self.assertEqual(len(tools), 13)
         for tool in tools:
             self.assertTrue(tool.title)
             self.assertTrue(tool.annotations.read_only_hint or tool.annotations.destructive_hint is not None, tool.name)
@@ -423,6 +424,54 @@ class WriteTests(DemoCatalog):
         rows = client.get('/api/changes/?project=rental-shop').json()
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]['fields'][0]['after'], 'maintenance')
+
+
+class DomainToolTests(DemoCatalog):
+    def domains(self, project):
+        return {d['name']: d for d in self.ok('get_project', {'project': project})['domains']}
+
+    def test_set_domain_tracks_a_domain_with_its_services(self):
+        data = self.ok('set_domain', {'project': 'rental-shop', 'domain': 'www.acme.example',
+                                      'registrar': 'Example Registrar', 'dns': 'example-cloud', 'auto_renew': True})
+        self.assertEqual((data['result'], data['domain']), ('created', 'acme.example'))
+        self.assertIn('registry is asked', data['note'])
+        d = Domain.objects.get(name='acme.example')
+        self.assertEqual((d.registrar_service.slug, d.dns_service.slug, d.auto_renew),
+                         ('example-registrar', 'example-cloud', True))
+        self.assertFalse(d.projects.exists())          # the shop's URLs fall under it: no link needed
+        change = CatalogChange.objects.get()
+        self.assertEqual((change.target, change.label, change.project.slug), ('domain', 'acme.example', 'rental-shop'))
+        self.assertEqual(self.domains('rental-shop')['acme.example'],
+                         {'name': 'acme.example', 'auto_renew': True, 'registrar': 'Example Registrar',
+                          'dns': 'Example Cloud'})
+
+    def test_set_domain_links_a_redirect_and_shows_a_missing_service(self):
+        Domain.objects.create(name='acme-rentals.example', registrar='Example Registrar Ltd')
+        data = self.ok('set_domain', {'project': 'rental-shop', 'domain': 'acme-rentals.example',
+                                      'notes': 'Redirects to the shop.'})
+        self.assertEqual(data['result'], 'updated')
+        self.assertIn({'field': 'projects', 'before': [], 'after': ['Rental shop']}, data['changed'])
+        self.assertEqual(self.domains('rental-shop')['acme-rentals.example']['registrar'],
+                         'Example Registrar Ltd (per the registry; no service linked)')
+        self.assertEqual(self.ok('set_domain', {'project': 'rental-shop', 'domain': 'acme-rentals.example',
+                                                'registrar': ''})['result'], 'unchanged')
+
+    def test_set_domain_types_an_expiry_the_registry_doesnt_publish(self):
+        self.ok('set_domain', {'project': 'rental-shop', 'domain': 'acme.eu', 'expires_on': '2027-03-01'})
+        d = Domain.objects.get(name='acme.eu')
+        self.assertEqual((d.expires_on.isoformat(), d.expires_by_hand), ('2027-03-01', True))
+        self.assertEqual(list(d.projects.values_list('slug', flat=True)), ['rental-shop'])
+
+    def test_set_domain_refusals(self):
+        self.refused('set_domain', {'project': 'rental-shop', 'domain': 'shop.acme.example'},
+                     'is a host', 'acme.example')
+        self.refused('set_domain', {'project': 'rental-shop', 'domain': 'not a domain'}, 'isn’t a domain name')
+        self.refused('set_domain', {'project': 'rental-shop', 'domain': 'acme.example', 'registrar': 'Nowhere'},
+                     'No service is named "Nowhere"')
+        Domain.objects.create(name='acme.example')
+        self.refused('set_domain', {'project': 'rental-shop', 'domain': 'acme.example'}, 'Nothing to update')
+        self.assertFalse(CatalogChange.objects.exists())
+        self.assertFalse(Domain.objects.exclude(name='acme.example').exists())
 
 
 class BackupToolTests(DemoCatalog):

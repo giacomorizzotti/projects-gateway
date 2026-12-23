@@ -66,7 +66,8 @@ Economic quotations for your clients, composed from a library instead of copied 
 An optional remote MCP server at `/mcp`. Add it once to Claude as a custom connector, and every Claude session on that account can read the catalog and keep it up to date (Claude Code included):
 
 - **Reads:** the catalog's vocabulary with every project on one line (`get_catalog`), which project a name, URL, domain, repository or folder belongs to (`search`), everything about one project, with its live status, its backup jobs, its docs (and those of the platforms it runs on) and what needs attention (`get_project`), one doc of a project or a platform (`get_project_doc`), and the coding standards for a project, as Markdown (`get_standards`). The standards are read-only here: they're instructions to every Claude session, so no session can rewrite what the next one is told.
-- **Writes:** `create_project`, `update_project`, `update_repository`, `set_environment`, `set_dependency`, `set_backup_job` and `set_project_doc`.
+- **Writes:** `create_project`, `update_project`, `update_repository`, `set_environment`, `set_dependency`, `set_domain`, `set_backup_job` and `set_project_doc`.
+  - `set_domain` sets where one of a project's domains is renewed and where its DNS is edited (two services), whose it is, auto-renew and notes. A domain not tracked yet is tracked and linked to the project, and the registry is asked about it within minutes.
   - `set_backup_job` only proposes: a new job runs once you approve it on the Backups page, and an approved job changes only there (through the connector: its notes, and "back up now"). So no session can quietly weaken a backup that runs.
   - `set_project_doc` creates a project's or a platform's doc, or replaces its whole text. The change log keeps the text before, so a bad rewrite can be put back.
   - They go through the same validation as the web forms.

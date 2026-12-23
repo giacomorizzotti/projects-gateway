@@ -1,5 +1,5 @@
-"""The connector's tools: five reads and seven writes over the catalog, the docs (of projects and
-platforms), the backup jobs and the coding standards.
+"""The connector's tools: five reads and eight writes over the catalog, the domains, the docs (of
+projects and platforms), the backup jobs and the coding standards.
 
 Plain synchronous functions on the ORM (server.py runs them in Django's thread). Every argument
 names things by slug or name (names.py), and nothing a tool returns carries a database id:
@@ -18,6 +18,7 @@ its notes, and "back up now"), so no session can quietly weaken a backup that ru
 """
 import contextvars
 from collections import defaultdict
+from datetime import date
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
@@ -27,6 +28,7 @@ from django.utils import timezone
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import TextContent
 from pydantic import Field
+from rest_framework import serializers
 
 from backups import planning
 from backups.models import BackupAgent, BackupJob, BackupTarget
@@ -35,7 +37,9 @@ from catalog.models import (CatalogChange, Client, Dependency, Environment, Plat
                             ProjectGroup, Repository, RepositoryHosting, Service, Technology, TechnologyCategory)
 from catalog.serializers import (DependencySerializer, EnvironmentSerializer, ProjectSerializer,
                                  RepositorySerializer)
+from domains import registry
 from domains.models import Domain
+from domains.serializers import DomainSerializer
 from monitoring import attention
 from projectdocs.models import MAX_BODY, Doc
 from projectdocs.serializers import DocSerializer
@@ -209,6 +213,26 @@ def _host(text):
         return ''
 
 
+def _project_hosts(p):
+    return {_host(url) for e in p.environments.all() for url in e.urls} - {''}
+
+
+def _project_domains(p):
+    """The domains a project uses: those its URLs fall under, and those linked to it."""
+    hosts = _project_hosts(p)
+    linked = set(p.domains.values_list('pk', flat=True))
+    return [d for d in Domain.objects.select_related('registrar_service', 'dns_service', 'client')
+            if d.pk in linked or any(d.covers(h) for h in hosts)]
+
+
+def _domain_service(service, registry_text):
+    """Where a domain is renewed or its DNS edited: the linked service, or else what the
+    registry says, marked as such (so a missing link shows)."""
+    if service:
+        return service.name
+    return f'{registry_text} (per the registry; no service linked)' if registry_text else None
+
+
 def _inside(path, folder):
     path, folder = path.rstrip('/'), folder.rstrip('/')
     return bool(folder) and (path == folder or path.startswith(folder + '/'))
@@ -237,9 +261,7 @@ def get_project(project: ProjectName) -> dict[str, Any]:
             'answer': c.status_code, 'error': c.error,
             'certificate_expires': _when(c.tls_expires_at), 'certificate_error': c.tls_error,
         }))
-    hosts = {_host(url) for e in p.environments.all() for url in e.urls} - {''}
-    linked = {d.pk for d in p.domains.all()}
-    domains = [d for d in Domain.objects.all() if d.pk in linked or any(d.covers(h) for h in hosts)]
+    domains = _project_domains(p)
     group = ProjectGroup.objects.filter(slug=p.group).first()
     hostings = dict(RepositoryHosting.objects.values_list('slug', 'name'))
     platforms = {e.platform_id for e in p.environments.all() if e.platform_id}
@@ -283,8 +305,12 @@ def get_project(project: ProjectName) -> dict[str, Any]:
         'services': [_compact({'name': s.name, 'kind': s.kind, 'url': s.url, 'account': s.account})
                      for s in p.services.all()],
         'links': [{'label': link.label, 'url': link.url} for link in p.links.all()],
-        'domains': [_compact({'name': d.name, 'expires': d.expires_on.isoformat() if d.expires_on else None,
-                              'auto_renew': d.auto_renew}) for d in domains],
+        'domains': [_compact({
+            'name': d.name, 'expires': d.expires_on.isoformat() if d.expires_on else None,
+            'auto_renew': d.auto_renew, 'registrar': _domain_service(d.registrar_service, d.registrar),
+            'dns': _domain_service(d.dns_service, d.dns_provider),
+            'client': d.client.name if d.client else None, 'notes': d.notes,
+        }) for d in domains],
         'docs': [_doc_line(d) for d in p.docs.all()],
         'platform_docs': dict(platform_docs),
         'backups': [_backup_job(j) for j in p.backup_jobs.select_related('platform', 'environment')],
@@ -439,6 +465,16 @@ def repository_snapshot(r):
     hosting = RepositoryHosting.objects.filter(slug=r.hosting).first()
     return {'name': r.name, 'status': r.status, 'hosting': hosting.name if hosting else r.hosting,
             'remote': r.remote_url, 'local_path': r.local_path, 'private': r.private, 'notes': r.notes}
+
+
+def domain_snapshot(d):
+    d = Domain.objects.select_related('registrar_service', 'dns_service', 'client').get(pk=d.pk)
+    return {
+        'name': d.name, 'registrar': d.registrar_service.name if d.registrar_service else '',
+        'dns': d.dns_service.name if d.dns_service else '', 'client': d.client.name if d.client else '',
+        'auto_renew': d.auto_renew, 'expires_on': d.expires_on.isoformat() if d.expires_on else '',
+        'projects': sorted(p.name for p in d.projects.all()), 'notes': d.notes,
+    }
 
 
 def doc_snapshot(d):
@@ -650,6 +686,69 @@ def update_repository(
     result = {'result': 'updated' if fields else 'unchanged', 'project': f'{p.name} ({p.slug})',
               'repository': f'{repo.name} ({repo.slug})', 'changed': fields}
     others = [o.name for o in repo.projects.exclude(pk=p.pk)]
+    if others:
+        result['also_in'] = others
+    return result
+
+
+def set_domain(
+    project: ProjectName,
+    domain: Annotated[str, Field(description=(
+        'The registered name, like example.com: changed if the gateway tracks it, tracked otherwise. Only '
+        'domains the user owns or renews for a client are tracked.'), max_length=_max(Domain, 'name'))],
+    registrar: Annotated[str | None, Field(description=(
+        'The service it’s renewed at, by name or slug (get_catalog lists the services); "" for none.'))] = None,
+    dns: Annotated[str | None, Field(description=(
+        'The service its DNS zone is edited at, by name or slug; "" for none.'))] = None,
+    client: Annotated[str | None, Field(description=(
+        'Whose it is, when the user renews it for a client (a new client is created); "" for the user’s own.'))] = None,
+    auto_renew: bool | None = None,
+    expires_on: Annotated[date | None, Field(description=(
+        'Only for endings whose registry publishes no expiry (.eu, .es): the date it expires. Elsewhere the '
+        'registry’s date wins.'))] = None,
+    notes: Annotated[str | None, Field(description='Replaces its notes.')] = None,
+) -> dict[str, Any]:
+    """Set how one of a project's domains is renewed and run: the service it's renewed at, the
+    one its DNS zone is edited at, whose it is, auto-renew and notes. A domain the project's URLs
+    don't fall under is linked to the project (a redirect, a parked name); one the gateway doesn't
+    track yet is tracked, and the registry is asked about it within minutes. The registry's own
+    data (expiry, registrar, nameservers) comes from those lookups. Only what's passed changes."""
+    p = names.project(project)
+    try:
+        name = DomainSerializer().validate_name(domain)
+    except serializers.ValidationError:
+        raise ToolError(f'"{domain}" isn’t a domain name, like example.com.')
+    if registry.registered_name(name) != name:
+        raise ToolError(f'{name} is a host: pass the registered name, {registry.registered_name(name)}.')
+    existing = Domain.objects.filter(name=name).first()
+    with transaction.atomic():
+        before = domain_snapshot(existing) if existing else None
+        payload = {} if existing else {'name': name}
+        if registrar is not None:
+            payload['registrar_service'] = names.service(registrar).pk if registrar.strip() else None
+        if dns is not None:
+            payload['dns_service'] = names.service(dns).pk if dns.strip() else None
+        if client is not None:
+            payload['client'] = names.client(client).pk if client.strip() else None
+        if auto_renew is not None:
+            payload['auto_renew'] = auto_renew
+        if expires_on is not None:
+            payload['expires_on'] = expires_on.isoformat()
+        if notes is not None:
+            payload['notes'] = notes
+        if existing and not payload:
+            raise ToolError('Nothing to update: pass at least one field.')
+        linked = existing is not None and existing.projects.filter(pk=p.pk).exists()
+        if not linked and not any(Domain(name=name).covers(h) for h in _project_hosts(p)):
+            payload['projects'] = [*(existing.projects.values_list('pk', flat=True) if existing else []), p.pk]
+        d = _save(DomainSerializer(existing, data=payload, partial=existing is not None))
+        action = CatalogChange.Action.UPDATED if before else CatalogChange.Action.CREATED
+        fields = _record(action, CatalogChange.Target.DOMAIN, p, d.name, before, domain_snapshot(d))
+    result = {'result': action if fields else 'unchanged', 'project': f'{p.name} ({p.slug})',
+              'domain': d.name, 'changed': fields}
+    if before is None:
+        result['note'] = 'Tracked: the registry is asked within minutes (expiry, registrar, nameservers).'
+    others = [o.name for o in d.projects.exclude(pk=p.pk)]
     if others:
         result['also_in'] = others
     return result
